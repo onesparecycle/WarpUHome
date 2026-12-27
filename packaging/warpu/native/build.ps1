@@ -11,9 +11,15 @@ function Invoke-Checked([string]$File, [string]$Arguments) {
   if ($task.ExitCode) { throw "$File exited with $($task.ExitCode)" }
 }
 Invoke-Checked "$PWD\WarpUHome.exe" '--test'
-if ($TestOnly) { return }
+
 $payload = Join-Path $PWD 'payload'
 $base = Join-Path $env:GITHUB_WORKSPACE 'desktop'
+if ($TestOnly) {
+  # Exercise the installer before the C++ build completes. Never upload this staging folder.
+  New-Item $base -ItemType Directory | Out-Null
+  Copy-Item WarpUHome.exe "$base/sunshine.exe"
+  New-Item "$base/Start-WarpU-Home.cmd" -ItemType File | Out-Null
+}
 if (!(Test-Path "$base\sunshine.exe")) { throw 'Missing tested portable host' }
 Move-Item $base $payload
 Rename-Item "$payload\sunshine.exe" 'WarpUHost.exe'
@@ -26,11 +32,12 @@ $signature = Get-AuthenticodeSignature $driver
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Nefarius Software Solutions') { throw 'Driver signature verification failed' }
 Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/nefarius/ViGEmBus/d986e1d93708ec9b11049542fa6027272cce716c/LICENSE' -OutFile "$payload\ViGEmBus-LICENSE.txt"
 if ((Get-FileHash "$payload\ViGEmBus-LICENSE.txt").Hash -ne '3959f6ca50466675190590dfd024585744b6456ae7d39a3222e6550d62882586') { throw 'Driver license mismatch' }
-$inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (!(Test-Path $inno)) {
-  choco install innosetup --version=6.4.3 --yes --no-progress
-  if ($LASTEXITCODE) { throw 'Missing Inno Setup' }
-}
+$kit = Join-Path $env:RUNNER_TEMP 'inno-kit.exe'
+Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $kit
+if ((Get-FileHash $kit).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Compiler hash mismatch' }
+$compilerDir=Join-Path $env:RUNNER_TEMP 'inno'
+Invoke-Checked $kit ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $compilerDir + '"')
+$inno = Join-Path $compilerDir 'ISCC.exe'
 & $inno /Qp Setup.iss
 if ($LASTEXITCODE) { throw 'Packaging failed' }
 Invoke-Checked "$PWD\Output\WarpU-Home-Setup-x64.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log'
@@ -43,6 +50,7 @@ try {
     if (($rule | Get-NetFirewallApplicationFilter).Program -ne "$install\WarpUHost.exe") { throw 'Incorrect firewall program' }
     if ((($rule | Get-NetFirewallAddressFilter).RemoteAddress -join ',') -ne 'LocalSubnet') { throw 'Wrong remote scope' }
   }
+  if (!$TestOnly) {
   $start = [Diagnostics.ProcessStartInfo]::new("$install\WarpUHost.exe")
   $start.WorkingDirectory=$install
   $start.UseShellExecute=$false
@@ -66,6 +74,7 @@ try {
   } finally {
     $p.StandardInput.Close()
     if (!$p.WaitForExit(20000)) { $p.Kill(); throw 'Host did not stop with the desktop owner' }
+  }
   }
 } finally {
   Invoke-Checked "$install\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'

@@ -37,7 +37,7 @@ jobs:
       release_version: '2026.1227.3'
       publish_release: ${{ 'false' }}
   doctor:
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,7 +45,7 @@ jobs:
       - run: ./packaging/warpu/native/build.ps1 -TestOnly
   setup:
     needs: [checks, windows, doctor]
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
