@@ -50,6 +50,8 @@ TEST(WarpUSenderTrace, Export) {
   auto *frame = trace.begin();
   ASSERT_NE(frame, nullptr);
   frame->stream = 1;
+  frame->wire_frame = 732;
+  frame->trial_id = 515;
   frame->blocks = 1;
   frame->preset = 1;
   frame->window_us = 1000;
@@ -71,7 +73,7 @@ TEST(WarpUSenderTrace, Export) {
     std::getline(input, line);
     return line;
   };
-  EXPECT_EQ(row("frames.csv"), "1,1,0,0,0,1,0,0,0,1,1000,paced,0,1,2,1,30,50,60,0");
+  EXPECT_EQ(row("frames.csv"), "1,1,0,0,0,1,0,0,0,1,1000,paced,0,1,2,1,30,50,60,0,732,515");
   EXPECT_EQ(row("batches.csv"), "1,2,20,25,30,40,0,1,1");
   EXPECT_EQ(row("summary.csv"), "1,1,1,1");
   std::filesystem::remove_all(output);

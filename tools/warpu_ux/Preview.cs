@@ -82,6 +82,13 @@ internal sealed partial class Home {
             form.SavePreview("07-playing");
             form.Theme(true);
             form.SavePreview("08-dark");
+            form.device.SelectedIndex=0;
+            state["streams"]=new object[]{new Map{{"name","GamePad"},{"id",2},{"frames",180},{"codec",0},{"fps",60},{"width",854},{"height",480},{"kbps",3500},
+                {"feedback_window",3},{"client_fps",58},{"telemetry_lost",0},{"decoded",59},{"decode_p95_us",9000},{"queue_us",1000},{"sample_ms",1000},
+                {"assembly_us",2800},{"draw_us",2200},{"audio_peak_ms",35},{"client_drops",1},{"decoder_errors",0}}};
+            form.UpdateState(state);
+            if(!form.live.Text.Contains("58 FPS") || !form.streamDetails.Contains("Decode p95")) throw new Exception("Missing playback feedback");
+            form.SavePreview("09-feedback");
             form.Theme(false);
             state["streams"]=new object[0];
             form.UpdateState(state);

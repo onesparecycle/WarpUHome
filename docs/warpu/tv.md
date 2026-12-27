@@ -1,6 +1,6 @@
 # WarpU and Home · TV driver check v1
 
-The [Wii U client](https://github.com/onesparecycle/moonlight-wiiu/tree/86eeede9bfc166308aa3c4ce78084e41a92918f5) and Windows host are developed together. Version each extension, negotiate it on paired HTTPS and keep the standard stream usable if the extension is absent. Never use a client-supplied mode, name or address for access control.
+The [Wii U client](https://github.com/onesparecycle/moonlight-wiiu/tree/85f79fabba324c1740f0a789624fae4e95b6ac90) and Windows host are developed together. Version each extension, negotiate it on paired HTTPS and keep the standard stream usable if the extension is absent. Never use a client-supplied mode, name or address for access control.
 
 On Wii U press Plus on Home. With Resolution selected press ZL for GamePad only (480p60, 3500 kbps) or ZR for TV and GamePad (720p60, 7000 kbps). Press A to apply or Plus to save. Keep 1080p60 manual until the hardware test passes.
 

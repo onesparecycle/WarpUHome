@@ -51,7 +51,7 @@ if __name__ == "__main__":
     out = Path("lab-preview")
     out.mkdir(exist_ok=True)
     for name, draw in [("compare", dashboard.setup), ("sweep", dashboard.sweep), ("decoder", dashboard.decoder),
-                       ("sender", dashboard.sender), ("client", dashboard.client)]:
+                       ("sender", dashboard.sender), ("paired", dashboard.paired), ("client", dashboard.client)]:
         draw()
         capture(root, out / (name + ".png"))
     dashboard.close()

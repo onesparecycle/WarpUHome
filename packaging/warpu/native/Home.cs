@@ -133,10 +133,10 @@ internal sealed class Home : Form {
         Add(this,testPlay,284,316,262,46);
         testPlay.Click+=delegate { PlayTest.Show(this); };
         Add(this,stats,567,316,192,46);
-        stats.Click+=delegate { MessageBox.Show(this,streamDetails,"Host measurements"); };
+        stats.Click+=delegate { MessageBox.Show(this,streamDetails,"Stream measurements"); };
         testPlay.Visible=stats.Visible=false;
         Add(this,manual,284,390,472,42);
-        manual.Click+=delegate { MessageBox.Show(this,Convert.ToString(pair.Tag)+"\r\n\r\nConnect both devices to the same home network. On your client choose Add PC and enter the address above. Check VPN and guest Wi-Fi settings.","Find this PC"); };
+        manual.Click+=delegate { ShowFindPC(); };
         try { startup.Checked=StartsAtLogin(); }
         catch(Exception) { startup.Enabled=false; }
         startup.CheckedChanged+=ChangeStartup;
@@ -435,6 +435,18 @@ internal sealed class Home : Form {
             stream["width"]+" × "+stream["height"]+"  ·  "+stream["fps"]+" FPS target  ·  "+
             (format>=0 && format<codecs.Length?codecs[format]:"Video")+"  ·  "+stream["kbps"]+" kbps";
     }
+    static string Playback(Map s,bool compact) {
+        if(!s.ContainsKey("feedback_window") || Convert.ToInt64(s["feedback_window"])==0) return "";
+        if(Convert.ToInt64(s["telemetry_lost"])!=0)
+            return compact?"  ·  Incomplete Wii U data":"\r\nWii U measurement incomplete. Some samples were lost.";
+        string decode=Convert.ToInt64(s["decoded"])==0?"unavailable":(Convert.ToDouble(s["decode_p95_us"])/1000).ToString("0.0")+" ms";
+        string fps="Wii U   "+s["client_fps"]+" FPS";
+        if(compact) return "  ·  "+fps;
+        return "\r\n\r\n"+fps+"   ·   "+s["sample_ms"]+" ms sample"+
+            "\r\nDecode p95   "+decode+"    ·    Queue   "+(Convert.ToDouble(s["queue_us"])/1000).ToString("0.0")+" ms"+
+            "\r\nAssembly   "+(Convert.ToDouble(s["assembly_us"])/1000).ToString("0.0")+" ms    ·    Draw   "+(Convert.ToDouble(s["draw_us"])/1000).ToString("0.0")+" ms"+
+            "\r\nAudio queue peak   "+s["audio_peak_ms"]+" ms    ·    Drops   "+s["client_drops"]+"    ·    Decode errors   "+s["decoder_errors"];
+    }
     void ShowActivity(Map state) {
         var streams=Items(state,"streams").Cast<Map>().ToArray();
         streaming=streams.Length>0;
@@ -449,8 +461,8 @@ internal sealed class Home : Form {
             var phase=!video?"Starting video":(DateTime.UtcNow-lastFrame).TotalSeconds>6?"No new video frames":"Streaming";
             streamDetails=phase+(streams.Length>1?"   ·   "+streams.Length+" clients":"")+"    "+Describe(active)+"\r\n"+
                 "Host frames   "+active["frames"]+(Convert.ToInt32(active["codec"])==0?"    •    H.264 probe   "+backend:"")+
-                (firstVideo<0?"":"    •    First video seen after "+(firstVideo/1000)+" s");
-            live.Text=phase+(streams.Length>1?"   /   "+streams.Length+" clients":"")+"\r\n"+Describe(active);
+                (firstVideo<0?"":"    •    First video seen after "+(firstVideo/1000)+" s")+Playback(active,false);
+            live.Text=phase+Playback(active,true)+(streams.Length>1?"   /   "+streams.Length+" clients":"")+"\r\n"+Describe(active);
             if(trayReady) tray.Text="WarpU Home · "+phase;
         } else {
             streamVisible=false; lastVideo=streamDetails="";
@@ -460,9 +472,42 @@ internal sealed class Home : Form {
         }
     }
 
+    Recovery.Network network=new Recovery.Network();
+    Form findPC;
+    Action refreshFindPC;
+    void CloseFindPC() {
+        if(findPC!=null) findPC.Close();
+    }
+    void ShowFindPC() {
+        if(findPC!=null) { findPC.Activate(); return; }
+        var dialog=new Form { Text="Find this PC", Font=Font, ClientSize=new Size(504,364),
+            StartPosition=FormStartPosition.CenterParent, FormBorderStyle=FormBorderStyle.FixedDialog,
+            MaximizeBox=false, MinimizeBox=false, ShowInTaskbar=false };
+        var client=new TextBox { MaxLength=15, AccessibleName="Gaming device IPv4 address, optional" };
+        var guidance=new TextBox { Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
+            BackColor=SystemColors.Window,AccessibleName="PC connection instructions" };
+        var done=ActionButton("Close");
+        Add(dialog,new Label {Text="Optional: enter the IPv4 address shown on your gaming device."},18,14,470,40);
+        Add(dialog,client,18,55,225,32);
+        Add(dialog,guidance,18,96,468,204);
+        Add(dialog,done,362,312,124,36);
+        done.Click+=delegate { dialog.Close(); };
+        dialog.CancelButton=done;
+        findPC=dialog;
+        refreshFindPC=delegate {
+            string text=network.Explain(addresses,client.Text);
+            if(guidance.Text!=text) guidance.Text=text;
+        };
+        client.TextChanged+=delegate { if(refreshFindPC!=null) refreshFindPC(); };
+        dialog.FormClosed+=delegate { refreshFindPC=null; findPC=null; };
+        refreshFindPC();
+        // Keep polling. A pairing request takes the user straight back to the PIN field.
+        dialog.Show(this);
+    }
+
     // Only associate addresses with the interface Windows classifies as private.
-    static string[] PrivateAddresses() {
-        var result=new List<string>();
+    static Recovery.Network PrivateAddresses() {
+        var result=new Recovery.Network();
         var indices=new HashSet<int>();
         try {
             using(var query=new System.Management.ManagementObjectSearcher(@"root\StandardCimv2",
@@ -476,12 +521,23 @@ internal sealed class Home : Form {
                    !nic.Supports(System.Net.NetworkInformation.NetworkInterfaceComponent.IPv4)) continue;
                 try {
                     var props=nic.GetIPProperties();
-                    if(!indices.Contains(props.GetIPv4Properties().Index)) continue;
-                    foreach(var uni in props.UnicastAddresses) result.Add(uni.Address.ToString());
+                    var ipv4=props.GetIPv4Properties();
+                    if(ipv4==null) continue;
+                    int index=ipv4.Index;
+                    bool tunnel=Recovery.Network.PossibleTunnel(nic.NetworkInterfaceType,nic.Description??"");
+                    result.Tunnel|=tunnel;
+                    if(!indices.Contains(index)) continue;
+                    string label=(nic.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211?"Wi-Fi ":"LAN ")+index;
+                    foreach(var uni in props.UnicastAddresses) {
+                        if(uni.Address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        System.Net.IPAddress mask=null;
+                        try { mask=uni.IPv4Mask; } catch(Exception) {}
+                        result.Links.Add(new Recovery.Link(uni.Address.ToString(),label,mask,tunnel));
+                    }
                 } catch(System.Net.NetworkInformation.NetworkInformationException) {}
             }
         } catch(Exception) { /* Leave unverified adapters out of the recommended list. */ }
-        return result.ToArray();
+        return result;
     }
     static bool CapturePixel() {
         try {
@@ -490,15 +546,16 @@ internal sealed class Home : Form {
             return true;
         } catch(Exception) { return false; }
     }
-    static async Task<bool> Listeners(int port) {
+    static async Task<Recovery.Result> Listeners(string[] ips,Recovery.Network snapshot,int port) {
         for(int i=0;i<12;i++) {
             try {
                 var listeners=System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
-                if(listeners.Any(x=>x.Port==port) && listeners.Any(x=>x.Port==port-5)) return true;
-            } catch(Exception) { return false; }
+                var probe=Recovery.Evaluate(ips,snapshot,port,listeners);
+                if(probe.ListenersReady || i==11) return probe;
+            } catch(Exception) { break; }
             await Task.Delay(150);
         }
-        return false;
+        return new Recovery.Result();
     }
     static bool PairingFileValid(string path) {
         try {
@@ -649,6 +706,7 @@ internal sealed class Home : Form {
     }
     void ToTray() {
         if(!trayReady || stopping || asking) return;
+        CloseFindPC();
         pin.Clear();
         Hide();
         timer.Interval=4000;
@@ -834,6 +892,7 @@ internal sealed class Home : Form {
             var refreshed=watcher.Tick(Items(state,"ips").Select(Safe),Convert.ToInt32(state["port"]),
                 Items(state,"streams").Length>0,stopping || repairing || asking);
             if(refreshed!=null) {
+                network=refreshed.Snapshot;
                 addresses.Clear();
                 addresses.UnionWith(refreshed.Addresses);
                 bool priorNetwork=ok[4], priorCapture=ok[0], priorFirewall=ok[5];
@@ -855,13 +914,11 @@ internal sealed class Home : Form {
                 }
             }
         }
-        string[] ips=Items(state,"ips").Select(Safe).Where(addresses.Contains).ToArray();
-        pair.Tag="Select "+Safe(state["pc"])+" on your home network.\r\n"+
-            (ips.Length==0?"No verified private adapter. Check Windows network settings.":"Add manually if needed    "+String.Join("   /   ",ips));
+        addresses.IntersectWith(Items(state,"ips").Select(Safe));
         if(!started) {
             var probe=(Map)state["doctor"];
             ReadNetwork();
-            ok=Checks(probe,ips.Length>0 && privateNetwork && listenersReady,firewall);
+            ok=Checks(probe,addresses.Count>0 && privateNetwork && listenersReady,firewall);
             ok[0]=ok[0] && captureOk;
             sampleSeen=(bool)probe["samples"];
             hasDriver=(bool)probe["driver"];
@@ -895,6 +952,8 @@ internal sealed class Home : Form {
         }
         if(page==Page.Doctor && ids.Length>0 && ok!=null && ok[0] && (string)rows[1].Tag!="")
             result.Text="Your device is waiting. Choose Continue or Try anyway to enter its PIN.";
+        if(ids.Length!=0 || Items(state,"streams").Length!=0) CloseFindPC();
+        else if(refreshFindPC!=null) refreshFindPC();
         ShowActivity(state);
         RenderPage();
     }
@@ -911,6 +970,7 @@ internal sealed class Home : Form {
         return (Map)json.DeserializeObject(response);
     }
     void Failure(Exception e) {
+        CloseFindPC();
         bool uncertain=host!=null && !host.HasExited;
         bool crashed=host!=null && (host.HasExited || e is EndOfStreamException) && !stopping;
         pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false;
@@ -939,6 +999,7 @@ internal sealed class Home : Form {
         return recoverable;
     }
     async Task StartHost() {
+        CloseFindPC();
         watcher.Reset(); manualDoctor=false;
         try {
             if(Process.GetProcessesByName("sunshine").Length>0 || Process.GetProcessesByName("WarpUHost").Length>0)
@@ -953,7 +1014,7 @@ internal sealed class Home : Form {
             if(started && !stopping) timer.Start();
         } catch(Exception e) { Failure(e); }
     }
-    Task<string[]> networkTask;
+    Task<Recovery.Network> networkTask;
     async Task Poll() {
         if(busy || stopping || repairing || asking) return;
         busy=true;
@@ -961,9 +1022,12 @@ internal sealed class Home : Form {
             var state=await Exchange("status");
             if(!started && !stopping) {
                 addresses.Clear();
+                network=new Recovery.Network();
                 if(await Task.WhenAny(networkTask,Task.Delay(5000))==networkTask)
-                    foreach(var item in await networkTask) addresses.Add(item);
-                listenersReady=await Listeners(Convert.ToInt32(state["port"]));
+                    network=await networkTask;
+                var verified=await Listeners(Items(state,"ips").Select(Safe).ToArray(),network,Convert.ToInt32(state["port"]));
+                addresses.UnionWith(verified.Addresses);
+                listenersReady=verified.ListenersReady;
             }
             if(!stopping) UpdateState(state);
         } catch(Exception e) { if(!stopping) Failure(e); }
@@ -1032,6 +1096,12 @@ internal sealed class Home : Form {
     }
 
     static int CheckLogic() {
+        var sample=new Map{{"feedback_window",0},{"client_fps",59},{"telemetry_lost",0}};
+        if(Playback(sample,true)!="") return 71;
+        sample["feedback_window"]=1;
+        if(!Playback(sample,true).Contains("59 FPS")) return 72;
+        sample["telemetry_lost"]=1;
+        if(Playback(sample,true).Contains("FPS")) return 73;
         Profiles.SelfTest();
         SessionHealth.SelfTest();
         Recovery.SelfTest();
@@ -1069,9 +1139,11 @@ internal sealed class Home : Form {
             form.started=true;
             form.UpdateState(info); form.ValidatePin();
             if(form.send.Enabled) return 13;
+            form.ShowFindPC();
+            if(form.findPC==null || !form.findPC.Visible) return 29;
             info["requests"]=new object[]{new Map{{"id","first"},{"address","192.168.1.1"},{"name","Remote"}}};
             form.UpdateState(info); form.pin.Text="0123";
-            if(!form.send.Enabled) return 14;
+            if(!form.send.Enabled || form.findPC!=null || form.refreshFindPC!=null) return 14;
             info["requests"]=new object[0]; form.UpdateState(info);
             if(form.pin.Text!="") return 15;
             form.UpdateClients(new[]{new Map{{"name","TV"},{"id","a"}},new Map{{"name","TV"},{"id","b"}}});

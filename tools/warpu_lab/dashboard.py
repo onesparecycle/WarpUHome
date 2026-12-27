@@ -362,9 +362,45 @@ class Dashboard:
             self.job("Checking all frames and batches…", lambda: run_tool(args), done)
 
         self.button("Measure sender trace", lambda: analyze(False))
+        self.button("Match frames with Wii U", self.paired)
         self.line("Optional offline simulation    /    20 Mbps, 32 packets, 1% random loss and periodic bursts. The model never touches your network.")
         self.button("Measure and simulate", lambda: analyze(True))
         self.button("Back", lambda: None if self.busy else self.setup())
+
+    def paired(self):
+        """Use only the selected trace and the same session's three Wii U tables."""
+        if self.busy:
+            return
+        self.screen("Match frames with Wii U")
+        self.line("On Home, start with WARPU_SENDER_TRACE=1. Use a single paired Wii U.")
+        self.line("On Wii U, enable Home feedback in Feature Lab and set SD logging to Per frame. "
+                  "Play for 75 seconds, disconnect normally, then copy all three CSV files to this PC.")
+        self.line("Choose the sender folder, then the Wii U file ending in -frames.csv. "
+                  "This matches software events by trial and video frame. Physical display timing needs a camera.")
+
+        def start():
+            if self.busy:
+                return
+            folder = filedialog.askdirectory(title="Completed Home sender trace")
+            if not folder:
+                return
+            client = filedialog.askopenfilename(title="Wii U per-frame log from the same session",
+                                                filetypes=[("Wii U frames", "*-frames.csv")])
+            if not client:
+                return
+            dest = Path(folder) / ("paired-" + uuid.uuid4().hex[:8] + ".json")
+            args = [str(PYTHON), "-B", str(HERE / "paired_frames.py"), folder, client, "--out", str(dest)]
+
+            def done(_):
+                row = lab.read(dest)["all"]
+                self.status.configure(text=f"{row['host_frames']} host frames, {row['submissions']} submissions, "
+                                      f"{row['render_returns']} render returns. Saved {dest}")
+
+            self.job("Matching frames and checking both captures…", lambda: run_tool(args), done)
+
+        self.button("Import both captures", start)
+        self.button("Read measurement guide", lambda: self.guide(HERE / "paired-frames.md"))
+        self.button("Back", lambda: None if self.busy else self.sender())
 
     def decoder(self):
         if self.busy:

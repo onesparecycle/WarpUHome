@@ -37,6 +37,7 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
+#include "warpu_feedback.h"
 #include "warpu_profiles.h"
 #include "warpu_sender_trace.h"
 
@@ -577,6 +578,7 @@ namespace stream {
 
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
     std::string display_name;  ///< Friendly name established by pairing.
+    warpu::feedback_t playback;  ///< Receiver measurements for this session only.
     std::atomic<std::uint64_t> submitted {0};  ///< Video frames processed by the sender.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
@@ -1219,6 +1221,12 @@ namespace stream {
    * @param server RTSP server instance handling the request.
    */
   void controlBroadcastThread(control_server_t *server) {
+    server->map(0x55a1, [](session_t *session, const std::string_view &payload) {
+      if (session->config.controlProtocolType == 13) {
+        session->playback.accept(payload, std::chrono::steady_clock::now());
+      }
+    });
+
     server->map(packetTypes[IDX_PERIODIC_PING], [](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_PERIODIC_PING]"sv;
     });
@@ -1847,6 +1855,9 @@ namespace stream {
           const auto &mode = session->config.monitor;
           pacing = warpu::plan(preset, mode.videoFormat, mode.width, mode.height, mode.framerate, encoded_bytes, queued);
           if (pacing.window_us) {
+            if (preset == 1 && session->playback.adaptive && session->playback.shortened(std::chrono::steady_clock::now())) {
+              pacing.window_us /= 2;
+            }
             send_batch_size = std::min<size_t>(send_batch_size, pacing.batch_packets);
           }
         }
@@ -1856,6 +1867,8 @@ namespace stream {
             session->video.trace_ordinal = ++next_trace_stream;
           }
           frame->stream = session->video.trace_ordinal;
+          frame->wire_frame = static_cast<std::uint32_t>(packet->frame_index());
+          frame->trial_id = session->playback.trial;
           frame->encoded_bytes = encoded_bytes;
           frame->idr = packet->is_idr();
           frame->blocks = fec_blocks_needed;
@@ -2474,7 +2487,21 @@ namespace stream {
 
     nlohmann::json status(const session_t &session) {
       const auto &mode = session.config.monitor;
+      const auto now = std::chrono::steady_clock::now();
+      const auto r = session.playback.snapshot(now);
       return {
+        {"feedback_window", r[2]},
+        {"client_fps", r[3]},
+        {"decode_p95_us", r[4]},
+        {"queue_us", r[5]},
+        {"audio_peak_ms", r[6]},
+        {"client_drops", r[7]},
+        {"decoder_errors", r[8]},
+        {"telemetry_lost", r[9]},
+        {"decoded", r[10]},
+        {"assembly_us", r[11]},
+        {"draw_us", r[12]},
+        {"sample_ms", r[13]},
         {"name", session.display_name},
         {"id", session.launch_session_id},
         {"width", mode.width},
@@ -2607,6 +2634,10 @@ namespace stream {
       session->launch_session_id = launch_session.id;
       session->display_name = launch_session.client_name;
       session->video.profile_pacing = launch_session.profile_pacing;
+      session->playback.trial = launch_session.feedback_trial;
+      const auto *adaptive = std::getenv("WARPU_ADAPT_PACING");
+      session->playback.adaptive = launch_session.feedback_trial && config.controlProtocolType == 13 &&
+                                   config.monitor.framerate == 60 && adaptive && std::string_view {adaptive} == "1";
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 

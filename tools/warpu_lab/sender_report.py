@@ -15,6 +15,7 @@ SUMMARY = "frames,batches,omitted_frames,omitted_batches"
 FRAMES = ("frame,stream,start_us,encoded_bytes,idr,fec_blocks,data_packets,packets,"
           "udp_bytes,preset,window_us,policy,queued,skipped_waits,batches,"
           "fallback_batches,first_us,last_us,return_us,complete")
+JOIN_FRAMES = FRAMES + ",wire_frame,trial_id"
 BATCHES = ("frame,count,stock_due_us,pacing_due_us,call_us,return_us,skipped,"
            "fallback,failed_individual")
 PERIOD = 100_000
@@ -31,7 +32,9 @@ def rows(path, header, limit):
     check(path.stat().st_size <= 256 * limit + 512, "Oversized " + path.name)
     with path.open(encoding="ascii", newline="") as stream:
         table = csv.DictReader(stream)
-        check(table.fieldnames == header.split(","), "Unexpected header in " + path.name)
+        check(table.fieldnames == header.split(",") or
+              (header == FRAMES and table.fieldnames == JOIN_FRAMES.split(",")),
+              "Unexpected header in " + path.name)
         for n, row in enumerate(table, 1):
             check(n <= limit and None not in row and None not in row.values(), "Invalid row")
             for key, raw in row.items():
@@ -67,6 +70,14 @@ def load(root):
     for i, frame in enumerate(rows(root / "frames.csv", FRAMES, 8192), 1):
         check(frame["frame"] == i and frame["stream"] == 1 and frame["complete"] == 1,
               f"Invalid frame, incomplete or multiple streams at {i}")
+        if "wire_frame" in frame:
+            check(frame["wire_frame"] < 2**32 and frame["trial_id"] < 2**31,
+                  "Out-of-range frame or trial ID")
+            if groups:
+                last = groups[-1][0]
+                check(last["trial_id"] == frame["trial_id"] and
+                      0 < (frame["wire_frame"] - last["wire_frame"]) % 2**32 < 2**31,
+                      "Mixed trial IDs or unordered wire frames")
         check(frame["idr"] in (0, 1) and frame["queued"] in (0, 1) and
               frame["fec_blocks"] > 0 and frame["policy"] == expected_policy(frame) and
               bool(frame["window_us"]) == (frame["policy"] == "paced"),

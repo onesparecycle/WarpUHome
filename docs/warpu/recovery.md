@@ -46,3 +46,30 @@ automatic restart, a firewall edit, a change of video mode or an approval.
 
 Desktop self-tests use synthetic events, endpoints and delayed completions.
 They cannot establish hardware sleep behavior or successful streaming.
+
+## Find this PC
+
+Choose **Can't find this PC?** while waiting for a connection or adding another
+device. Enter a listed PC address in WarpU or Moonlight. When Windows has
+several active interfaces, enter the **gaming device's IPv4 address** in the
+optional box on the PC. This filters the list using the subnet mask reported
+by each Windows adapter. It works offline and stores nothing. The PC never
+connects to the address you type. An incoming pairing request closes the help
+window so the PIN field stays accessible.
+
+* Startup and background checks both require a private Windows adapter, a
+  host-reported private IPv4 address and compatible local listener bindings
+  for both ports. One adapter's listeners cannot qualify an unrelated address.
+* A possible tunnel is flagged by Windows interface type or common adapter
+  description markers. A VPN can be missed, and a tunnel can be unrelated.
+  Verify LAN access in the VPN's settings. No routes, profiles, firewall rules
+  or VPN settings are changed by this check.
+* A subnet match cannot prove connectivity. A routed LAN can work across
+  subnets. Check the IP on your device, guest Wi-Fi and router isolation.
+  Leave the box blank to see all available addresses. If Windows supplies
+  incomplete subnet information, the dialog reports uncertainty.
+* To reproduce, use two private adapters on different prefixes. Confirm that
+  a client on one subnet selects the matching PC address, that a third subnet
+  gives guidance and that the PC's own address triggers a correction.
+  Renew the lease with the dialog open, then initiate pairing. Verify the
+  previous address disappears and the dialog gives way to PIN entry.

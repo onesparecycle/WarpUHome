@@ -30,7 +30,7 @@
 
 В Actions скачайте из одного успешного запуска **WarpU Home Windows comparison** артефакты build-Upstream-x64 и build-WarpUHome-x64. Распакуйте каждый в одноимённую подпапку artifacts, оставив внутренние ZIP на месте. A — Sunshine c3b0557a244d398f4d3254bf086e66da9083f7ae, B — коммит develop из запуска. Сверьте commit.txt с Actions. Используйте только доверенные сборки. Контрольные суммы выявляют повреждение, подписи у тестовых сборок нет.
 
-Из **WarpU Auto Lab** распакуйте WarpU-Auto-Lab и откройте PowerShell в корне распакованного архива. В архив входят инструменты [клиента WarpU](https://github.com/onesparecycle/moonlight-wiiu/tree/86eeede9bfc166308aa3c4ce78084e41a92918f5) и его лицензия. В исходниках вместо client-fixture можно указать --tools перед командой. Для примеров ниже положите artifacts в текущую папку. Выберите новый локальный каталог без синхронизации с облаком.
+Из **WarpU Auto Lab** распакуйте WarpU-Auto-Lab и откройте PowerShell в корне распакованного архива. В архив входят инструменты [клиента WarpU](https://github.com/onesparecycle/moonlight-wiiu/tree/85f79fabba324c1740f0a789624fae4e95b6ac90) и его лицензия. В исходниках вместо client-fixture можно указать --tools перед командой. Для примеров ниже положите artifacts в текущую папку. Выберите новый локальный каталог без синхронизации с облаком.
 
 ```powershell
 py -3.13 -m venv .venv

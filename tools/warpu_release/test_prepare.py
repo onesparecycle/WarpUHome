@@ -31,6 +31,7 @@ class Policy(unittest.TestCase):
         files = ["LICENSE", "client-fixture/LICENSE", "WarpU Lab.exe", "lab-source.txt",
                  "tools/warpu_lab/dashboard.py", "tools/warpu_lab/decoder_lab.py",
                  "tools/warpu_lab/sender_report.py", "tools/warpu_lab/advisor.py",
+                 "tools/warpu_lab/paired_frames.py", "tools/warpu_lab/paired-frames.md",
                  "client-fixture/src/wiiu/decoder_cases.inc"]
         files.extend(f"client-fixture/samples/decoder/{n}.wdb" for n in range(13))
         check_lab(files)

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -312,6 +313,32 @@ namespace nvhttp {
   using args_t = SimpleWeb::CaseInsensitiveMultimap;
 
 #ifdef _WIN32
+  /// @brief Allow feedback on installed Home and explicitly traced portable builds.
+  /// @return True when the operator selected a compatible host.
+  bool offers_feedback() {
+    const auto *trace = std::getenv("WARPU_SENDER_TRACE");
+    return platf::is_home_host() || (trace && std::string_view {trace} == "1");
+  }
+
+  /// @brief Stamp a negotiated stream with an independent, non-secret trace label.
+  /// @param tree Successful launch or resume reply.
+  /// @param args Authenticated request arguments.
+  /// @param session Session being published to RTSP.
+  void negotiate_feedback(pt::ptree &tree, const args_t &args, rtsp_stream::launch_session_t &session) {
+    if (args.count("warpuFeedback") != 1 || args.find("warpuFeedback")->second != "1" || !offers_feedback()) {
+      return;
+    }
+    std::uint32_t trial {};
+    if (RAND_bytes(reinterpret_cast<unsigned char *>(&trial), sizeof(trial)) != 1) {
+      return;
+    }
+    trial &= 0x7fffffffu;
+    if (trial) {
+      session.feedback_trial = trial;
+      tree.put("root.WarpUTrialID", trial);
+    }
+  }
+
   /**
    * @brief Report a primary display driver test, never apply a video mode.
    * @param tree Successful authenticated launch or resume response.
@@ -1472,6 +1499,9 @@ namespace nvhttp {
       if (platf::is_home_host()) {
         tree.put("root.WarpUHomeMode", 1);
       }
+      if (offers_feedback()) {
+        tree.put("root.WarpUFeedback", 1);
+      }
 #endif
       tree.put("root.mac", platf::get_mac_address(net::addr_to_normalized_string(local_endpoint.address())));
     } else {
@@ -1707,6 +1737,7 @@ namespace nvhttp {
 
 #ifdef _WIN32
     check_tv_mode(tree, args, *launch_session);
+    negotiate_feedback(tree, args, *launch_session);
 #endif
     rtsp_stream::launch_session_raise(launch_session);
 
@@ -1824,6 +1855,7 @@ namespace nvhttp {
 
 #ifdef _WIN32
     check_tv_mode(tree, args, *launch_session);
+    negotiate_feedback(tree, args, *launch_session);
 #endif
     rtsp_stream::launch_session_raise(launch_session);
   }

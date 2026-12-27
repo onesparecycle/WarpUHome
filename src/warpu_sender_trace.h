@@ -35,6 +35,8 @@ namespace warpu {
     std::int64_t first_us {-1};  ///< Entry into the first software send.
     std::int64_t last_us {-1};  ///< Entry into the last completed software send.
     std::int64_t return_us {-1};  ///< Most recent completed software send.
+    std::uint32_t wire_frame {};  ///< Video frame number carried on the wire.
+    std::uint32_t trial_id {};  ///< Optional one-use launch label.
     bool complete {};  ///< Reached the end of sender processing without an exception.
 
     /// @brief Classify the policy at frame planning time.
@@ -145,10 +147,10 @@ namespace warpu {
         out.imbue(std::locale::classic());
         out.exceptions(std::ios::badbit | std::ios::failbit);
         out.open(path / "frames.csv");
-        out << "frame,stream,start_us,encoded_bytes,idr,fec_blocks,data_packets,packets,udp_bytes,preset,window_us,policy,queued,skipped_waits,batches,fallback_batches,first_us,last_us,return_us,complete\n";
+        out << "frame,stream,start_us,encoded_bytes,idr,fec_blocks,data_packets,packets,udp_bytes,preset,window_us,policy,queued,skipped_waits,batches,fallback_batches,first_us,last_us,return_us,complete,wire_frame,trial_id\n";
         for (std::size_t i = 0; i < frame_count_; ++i) {
           const auto &f = frames_[i];
-          out << f.index << ',' << f.stream << ',' << f.start_us << ',' << f.encoded_bytes << ',' << f.idr << ',' << f.blocks << ',' << f.data_packets << ',' << f.packets << ',' << f.udp_bytes << ',' << f.preset << ',' << f.window_us << ',' << f.policy() << ',' << f.queued << ',' << f.skipped << ',' << f.batches << ',' << f.fallback_batches << ',' << f.first_us << ',' << f.last_us << ',' << f.return_us << ',' << f.complete << '\n';
+          out << f.index << ',' << f.stream << ',' << f.start_us << ',' << f.encoded_bytes << ',' << f.idr << ',' << f.blocks << ',' << f.data_packets << ',' << f.packets << ',' << f.udp_bytes << ',' << f.preset << ',' << f.window_us << ',' << f.policy() << ',' << f.queued << ',' << f.skipped << ',' << f.batches << ',' << f.fallback_batches << ',' << f.first_us << ',' << f.last_us << ',' << f.return_us << ',' << f.complete << ',' << f.wire_frame << ',' << f.trial_id << '\n';
         }
         out.close();
         out.open(path / "batches.csv");

@@ -3,6 +3,7 @@
 
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 from pathlib import Path
 
@@ -58,6 +59,29 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(command[0], str(ui.CAMERA))
         self.assertEqual(command[-4:], ["measure", "1", "--movie", filename])
         self.assertEqual(ui.command(self.root, "host", 2)[-2:], ["host", "2"])
+
+    def test_matching_flow(self):
+        # Exercise the actual command, folder chooser and successful completion callback.
+        window = Mock(busy=False)
+        actions = {}
+        window.button.side_effect = lambda text, callback: actions.setdefault(text, callback)
+        ui.Dashboard.paired(window)
+        self.assertIn("Import both captures", actions)
+        with patch.object(ui.filedialog, "askdirectory", return_value=""):
+            actions["Import both captures"]()
+            window.job.assert_not_called()
+        def run(args):
+            self.assertEqual(Path(args[2]).name, "paired_frames.py")
+            self.assertEqual(args[3:6], [str(self.base), "sd/example-frames.csv", "--out"])
+            dest = Path(args[6])
+            self.assertEqual(dest.parent, self.base)
+            lab.write(dest, {"all": {"host_frames": 9, "submissions": 8, "render_returns": 7}})
+        window.job.side_effect = lambda label, work, done: done(work())
+        with patch.object(ui.filedialog, "askdirectory", return_value=str(self.base)), \
+             patch.object(ui.filedialog, "askopenfilename", return_value="sd/example-frames.csv"), \
+             patch.object(ui, "run_tool", side_effect=run):
+            actions["Import both captures"]()
+        self.assertIn("7 render returns", window.status.configure.call_args.kwargs["text"])
 
     def test_show_spread(self):
         table = ui.render_report({"metrics": {"gap": {

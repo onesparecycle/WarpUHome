@@ -33,3 +33,7 @@ The deadline starts at sender dequeue. For single-block frames the first data sh
 For the isolated policy test use identical WarpU Home binaries, one stock and one paced. Keep packet size, FEC, display mode, controller load, codec and scene fixed. Use three matched pairs in AB BA AB order. Repeat without tracing using client or camera data. Upstream Sunshine lacks these trace hooks and requires separate client-side comparison. A larger call span alone does not demonstrate less stutter.
 
 A 100 ms periodic disturbance can synchronize with 60 fps. Repeat across offsets, for example 0, 3300, 8100 and 12700 microseconds, network rates and random seeds. A conclusion that changes with offset, with one run or when tracing is disabled is inconclusive. Do not select defaults based on this model. Real pre/post-FEC loss, receive jitter, dropped frames, input-to-photon timing and actual GPU presentation require independent measurements.
+
+## Paired Wii U captures
+
+New traces append wire_frame and trial_id. Legacy sender reports remain readable. For a trace with a negotiated nonzero trial ID and matching per-frame Wii U logs, use [Match frames with Wii U](paired-frames.md).

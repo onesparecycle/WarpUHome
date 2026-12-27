@@ -14,7 +14,87 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 
 internal sealed class Recovery : IDisposable {
+    // Keep adapter metadata in memory only. Do not copy interface names, SSIDs
+    // or user-entered client addresses into reports or configuration.
+    internal sealed class Link {
+        internal readonly string Address;
+        internal readonly string Label;
+        internal readonly int Prefix;
+        internal readonly bool Tunnel;
+
+        internal Link(string address,string label,IPAddress mask,bool tunnel) {
+            Address=address;
+            Label=label;
+            Tunnel=tunnel;
+            Prefix=PrefixLength(mask);
+        }
+        static int PrefixLength(IPAddress mask) {
+            if(mask==null || mask.AddressFamily!=AddressFamily.InterNetwork) return -1;
+            int bits=0;
+            bool zero=false;
+            foreach(byte b in mask.GetAddressBytes()) {
+                for(int bit=128;bit!=0;bit>>=1) {
+                    if((b&bit)==0) zero=true;
+                    else if(zero) return -1;
+                    else ++bits;
+                }
+            }
+            return bits==0?-1:bits;
+        }
+        internal bool Matches(IPAddress client) {
+            if(Prefix<1) return false;
+            byte[] local=IPAddress.Parse(Address).GetAddressBytes(),remote=client.GetAddressBytes();
+            bool allZero=true, allOne=true;
+            for(int i=0;i<32;++i) {
+                int bit=128>>(i%8);
+                if(i<Prefix) {
+                    if(((local[i/8]^remote[i/8])&bit)!=0) return false;
+                } else if((remote[i/8]&bit)!=0) allZero=false;
+                else allOne=false;
+            }
+            // /31 point-to-point links have no reserved broadcast address.
+            return Prefix==31 || (Prefix<31 && !allZero && !allOne);
+        }
+        internal string Describe() {
+            return Address+"   ("+Label+(Prefix<0?"":", /"+Prefix)+(Tunnel?", possible VPN":"")+")";
+        }
+    }
+
+    internal sealed class Network {
+        internal readonly List<Link> Links=new List<Link>();
+        internal bool Tunnel;
+        internal static bool PossibleTunnel(NetworkInterfaceType type,string description) {
+            if(type==NetworkInterfaceType.Tunnel || type==NetworkInterfaceType.Ppp) return true;
+            return new[]{"VPN","WireGuard","Wintun","Tailscale","TAP-Windows","ZeroTier"}.
+                Any(term=>description.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0);
+        }
+        internal string Explain(IEnumerable<string> verified,string typed) {
+            var links=Links.Where(x=>verified.Contains(x.Address)).OrderBy(x=>x.Tunnel).ThenBy(x=>x.Label).ToArray();
+            string warning=Tunnel?"\r\n\r\nPossible VPN or tunnel. Check whether it allows local network traffic.":"";
+            if(links.Length==0) return "No verified local address yet. Check your home Wi-Fi or Ethernet and the Windows network profile. Wait for the next check."+warning;
+            string value=typed.Trim();
+            if(value.Length>0) {
+                if(!IsLan(value)) return "Enter the device's private IPv4 address, for example 192.168.1.25. Leave blank to list PC addresses.";
+                if(Links.Any(x=>x.Address==value)) return "That address belongs to this PC. Enter the address shown on your gaming device.";
+                var client=IPAddress.Parse(value);
+                var matched=links.Where(x=>x.Matches(client)).ToArray();
+                if(matched.Length==0) {
+                    if(links.All(x=>x.Prefix>0))
+                        return "No usable match on this PC's local subnets. Check the device address and connect both devices to the same home network. Avoid guest Wi-Fi. Routed networks may still work."+warning;
+                    return "Windows did not provide every subnet mask. Clear the device address to see the PC addresses."+warning;
+                }
+                links=matched;
+            }
+            string text=links.Length>1?"Multiple PC addresses. Choose the connection to your home router.":
+                links[0].Tunnel?"This address may belong to a VPN. Verify it before pairing.":
+                value.Length==0?"In WarpU or Moonlight, add this PC by address.":"Local subnet match. Add this PC by address.";
+            return text+"\r\n\r\n"+String.Join("\r\n",links.Select(x=>x.Describe()))+
+                "\r\n\r\nStill missing? Check guest Wi-Fi and device isolation on your router."+warning;
+        }
+    }
+
     internal sealed class Result {
+        internal Network Snapshot=new Network();
         internal string[] Addresses=new string[0];
         internal bool ListenersReady;
         internal bool? CaptureOk;
@@ -38,7 +118,7 @@ internal sealed class Recovery : IDisposable {
     int failures;
     Task<Result> job;
 
-    internal Recovery(Func<string[]> privateAddresses, Func<bool> capturePixel) {
+    internal Recovery(Func<Network> privateAddresses, Func<bool> capturePixel) {
         start=(ips,port,streaming)=>Task.Run(()=>Probe(ips,port,streaming,privateAddresses,capturePixel));
     }
 
@@ -90,6 +170,12 @@ internal sealed class Recovery : IDisposable {
         return b[0]==10 || (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168);
     }
 
+    internal static Result Evaluate(string[] host,Network network,int port,IPEndPoint[] listeners) {
+        var result=Evaluate(host,network.Links.Select(x=>x.Address).ToArray(),port,listeners);
+        result.Snapshot=network;
+        return result;
+    }
+
     static Result Evaluate(string[] host,string[] verified,int port,IPEndPoint[] listeners) {
         var result=new Result();
         if(port<=5 || port>65535) return result;
@@ -106,7 +192,7 @@ internal sealed class Recovery : IDisposable {
         return result;
     }
 
-    static Result Probe(string[] ips,int port,bool streaming,Func<string[]> privateAddresses,Func<bool> capturePixel) {
+    static Result Probe(string[] ips,int port,bool streaming,Func<Network> privateAddresses,Func<bool> capturePixel) {
         bool? capture=null;
         if(!streaming) {
             try { capture=GetSystemMetrics(80)>0 && capturePixel(); }
@@ -178,12 +264,39 @@ internal sealed class Recovery : IDisposable {
     }
 
     internal static void SelfTest() {
+        var network=new Network();
+        network.Links.Add(new Link("192.168.0.7","LAN 1",IPAddress.Parse("255.255.254.0"),false));
+        network.Links.Add(new Link("10.0.0.132","Wi-Fi 2",IPAddress.Parse("255.255.255.128"),false));
+        network.Links.Add(new Link("172.16.0.3","LAN 3",IPAddress.Parse("255.255.255.0"),false));
+        string[] visible={"192.168.0.7","10.0.0.132"};
+        if(!network.Explain(visible,"").Contains("Multiple") ||
+           network.Explain(visible,"").Contains("172.16.0.3") ||
+           !network.Explain(visible,"192.168.1.255").Contains("No usable") ||
+           !network.Explain(visible,"192.168.1.0").Contains("LAN 1") ||
+           network.Explain(visible,"192.168.1.0").Contains("Wi-Fi 2") ||
+           !network.Explain(visible,"10.0.0.127").Contains("No usable") ||
+           !network.Explain(visible,"10.0.0.129").Contains("Wi-Fi 2") ||
+           !network.Explain(visible,"10.0.0.128").Contains("No usable") ||
+           !network.Explain(visible,"10.0.0.132").Contains("belongs") ||
+           !network.Explain(visible,"10.1").Contains("private IPv4") ||
+           !network.Explain(new string[0],"10.0.0.129").Contains("No verified") ||
+           !Network.PossibleTunnel(NetworkInterfaceType.Ppp,"") ||
+           !Network.PossibleTunnel(NetworkInterfaceType.Ethernet,"WireGuard Tunnel") ||
+           Network.PossibleTunnel(NetworkInterfaceType.Ethernet,"Realtek LAN"))
+            throw new Exception("Manual pairing subnet or adapter selection failed.");
+        network.Tunnel=true;
+        network.Links.Add(new Link("10.0.0.132","LAN 4",IPAddress.Parse("255.0.255.0"),true));
+        if(!network.Explain(visible,"10.0.0.127").Contains("subnet mask") ||
+           !network.Explain(visible,"").Contains("Possible VPN"))
+            throw new Exception("Manual pairing did not explain uncertain adapter data.");
         const int port=47989;
         var oldIps=new[]{"192.168.1.1"};
         var newIps=new[]{"192.168.1.2"};
         var candidates=new[]{"127.0.0.1","169.254.1.2","203.0.113.1","192.168.1.2","192.168.1.3","::1"};
         var sockets=new[]{new IPEndPoint(IPAddress.Any,port),new IPEndPoint(IPAddress.Parse(newIps[0]),port-5)};
-        if(!Evaluate(candidates,candidates,port,sockets).Addresses.SequenceEqual(newIps) ||
+        var split=new[]{new IPEndPoint(IPAddress.Parse(visible[0]),port),new IPEndPoint(IPAddress.Parse(visible[1]),port-5)};
+        if(Evaluate(visible,network,port,split).ListenersReady ||
+           !Evaluate(candidates,candidates,port,sockets).Addresses.SequenceEqual(newIps) ||
             Evaluate(candidates,oldIps,port,sockets).ListenersReady ||
             Evaluate(candidates,candidates,port,sockets.Take(1).ToArray()).ListenersReady ||
             Evaluate(candidates,candidates,5,sockets).ListenersReady ||
