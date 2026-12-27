@@ -89,6 +89,12 @@ internal sealed class Home : Form {
         Controls.Add(banner);
         Add(this,showDoctor,570,13,120,38);
         showDoctor.BringToFront();
+        var tune=ActionButton("LAN pacing");
+        Add(this,tune,277,13,130,38);
+        tune.BringToFront();
+        tune.Enabled=false;
+        tune.Click+=async delegate { await Tune(); };
+        timer.Tick+=delegate { tune.Enabled=started && !stopping && !repairing && !asking; };
         Add(this,hide,418,13,138,38);
         hide.BringToFront();
         hide.Click += delegate { ToTray(); };
@@ -163,6 +169,82 @@ internal sealed class Home : Form {
             nameBox.Text=="MacBook 12"?"MacBook   1280 × 720   •   7 Mbps":"Start with the client defaults";
         hint.Text="On the client, open Desktop.   "+mode+"\r\nSuggested client settings   •   H.264   •   60 FPS";
     }
+    static bool PrivatePeer(string value) {
+        System.Net.IPAddress ip;
+        if(!System.Net.IPAddress.TryParse(value,out ip) || ip.ToString()!=value) return false;
+        byte[] b=ip.GetAddressBytes();
+        return b.Length==4 && (b[0]==10 || (b[0]==192 && b[1]==168) ||
+            (b[0]==172 && b[1]>=16 && b[1]<=31));
+    }
+    static string Setting(string line) {
+        int split=line.IndexOf('=');
+        return split<0?"":line.Substring(0,split).Trim();
+    }
+    static string ReadOption(string[] lines,string key) {
+        string line=lines.FirstOrDefault(x=>Setting(x)==key);
+        return line==null?"":line.Substring(line.IndexOf('=')+1).Split('#')[0].Trim();
+    }
+    static string[] WithProfile(string[] lines,int mode,string peer) {
+        if(mode<0 || mode>2 || (mode!=0 && !PrivatePeer(peer))) throw new ArgumentException("Enter a private IPv4 address for the client.");
+        var edited=lines.Where(x=>Setting(x)!="warpu_pacing" && Setting(x)!="warpu_peer").ToList();
+        if(mode!=0) {
+            edited.Add("warpu_pacing = "+mode);
+            edited.Add("warpu_peer = "+peer);
+        }
+        return edited.ToArray();
+    }
+    async Task Tune() {
+        if(!started || asking || stopping || busy || repairing) return;
+        asking=true;
+        bool saved=false;
+        try {
+            string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WarpU Home","config","sunshine.conf");
+            var utf8=new UTF8Encoding(false,true);
+            string[] original=File.ReadAllLines(path,utf8);
+            using(var dialog=new Form { Text="LAN pacing · Experimental", Font=Font, BackColor=Color.White,
+                StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
+                ClientSize=new Size(500,290),MinimizeBox=false,MaximizeBox=false }) {
+                var mode=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList };
+                mode.Items.AddRange(new object[]{"Standard · All clients","Wii U","MacBook 12"});
+                var address=new TextBox { MaxLength=15 };
+                var apply=ActionButton("Apply and restart");
+                var reset=ActionButton("Reset and restart");
+                var info=TextLine(450,60,10);
+                Add(dialog,new Label {Text="Use experimental timing for one LAN address only."},22,20,456,30);
+                Add(dialog,mode,22,55,455,32);
+                Add(dialog,new Label {Text="Client IPv4 address"},22,105,185,31);
+                Add(dialog,address,210,101,267,32);
+                Add(dialog,info,22,149,455,70);
+                Add(dialog,reset,22,229,212,40);
+                Add(dialog,apply,258,229,219,40);
+                EventHandler update=delegate {
+                    address.Enabled=mode.SelectedIndex>0;
+                    apply.Enabled=!address.Enabled || PrivatePeer(address.Text.Trim());
+                    info.Text=apply.Enabled?"Restarting interrupts active streams. Pairings are kept. If DHCP changes this address, update it here.":"Enter the client's private IPv4 address, for example 192.168.1.35. Restarting interrupts active streams.";
+                };
+                mode.SelectedIndexChanged+=update; address.TextChanged+=update;
+                string current=ReadOption(original,"warpu_pacing");
+                mode.SelectedIndex=current=="1"?1:current=="2"?2:0;
+                address.Text=ReadOption(original,"warpu_peer");
+                if(address.Text=="" && pending.SelectedIndex>=0 && pending.SelectedIndex<ids.Length)
+                    address.Text=pending.Text.Split(' ')[0];
+                reset.Click+=delegate { mode.SelectedIndex=0; dialog.DialogResult=DialogResult.OK; };
+                apply.DialogResult=DialogResult.OK;
+                if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+                var changed=WithProfile(original,mode.SelectedIndex,address.Text.Trim());
+                if(!File.ReadAllLines(path,utf8).SequenceEqual(original)) throw new IOException("Settings changed. Reopen LAN pacing.");
+                string temp=path+"."+Guid.NewGuid().ToString("N");
+                try {
+                    File.WriteAllLines(temp,changed,utf8);
+                    File.Replace(temp,path,null);
+                    saved=true;
+                } finally { if(File.Exists(temp)) File.Delete(temp); }
+            }
+        } catch(Exception e) { result.Text=e.Message; }
+        finally { asking=false; }
+        if(saved) { pin.Clear(); await Restart(); }
+    }
+
     static bool StartsAtLogin() {
         using(var key=Registry.CurrentUser.OpenSubKey(RunKey))
             return key!=null && String.Equals(key.GetValue("WarpU Home") as string,RunCommand,StringComparison.OrdinalIgnoreCase);
@@ -479,6 +561,12 @@ internal sealed class Home : Form {
         probe["encoder"]="software"; probe["controller"]=false;
         if(Checks(probe,true,true)[1] || Checks(probe,true,true)[3]) return 11;
         if(!ValidPin("0021") || ValidPin("123") || ValidPin("12a4")) return 12;
+        if(!PrivatePeer("172.16.0.2") || !PrivatePeer("10.0.0.1") || PrivatePeer("127.0.0.1") ||
+           PrivatePeer("192.168.1.3\nupnp=on") || PrivatePeer("172.32.0.1") || PrivatePeer("8.8.8.8")) return 19;
+        var keep=new[]{"# warpu_peer = ignored","encoder = nvenc",""};
+        var tuned=WithProfile(WithProfile(keep,1,"10.0.0.3"),2,"192.168.1.35");
+        if(tuned.Length!=5 || ReadOption(tuned,"warpu_peer")!="192.168.1.35" ||
+           ReadOption(tuned,"warpu_pacing")!="2" || !WithProfile(tuned,0,"").SequenceEqual(keep)) return 20;
         using(var form=new Home()) {
             var info=(Map)form.json.DeserializeObject("{\"pc\":\"Lab\",\"ips\":[],\"paired\":[],\"requests\":[]}");
             form.started=true;

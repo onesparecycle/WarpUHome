@@ -32,7 +32,12 @@ foreach ($item in @('assets/web','scripts','tools/sunshinesvc.exe','sunshinesvc.
 if (Get-ChildItem $payload -Recurse -File | Where-Object { $_.Extension -in '.inf','.sys','.cat','.msi' -or $_.Name -match '(virtualhid|broker).*\.exe$' }) {
   throw 'Unexpected driver or broker. Review distribution rights before packaging.'
 }
-Copy-Item notices "$payload/notices" -Recurse
+if ($TestOnly) {
+  Copy-Item notices "$payload/notices" -Recurse
+} else {
+  $version=(Get-Content "$payload/WarpU-Home-version.txt" -Raw).Trim()
+  if ("AppVersion=$version" -notin (Get-Content Setup.iss)) { throw 'Setup version mismatch' }
+}
 Copy-Item ../../../warpu/lan/LICENSE "$payload/notices/WarpU-LAN-MIT"
 Copy-Item ../../../package-lock.cmake "$payload/notices/package-lock.cmake"
 Copy-Item WarpUHome.exe $payload
@@ -70,6 +75,12 @@ try {
   foreach ($item in (Import-Csv COMPONENTS.csv)) {
     if ((Get-FileHash -LiteralPath (Join-Path $install $item.Path)).Hash -ne $item.SHA256) { throw "Installed file mismatch $($item.Path)" }
   }
+  $localConfig=Join-Path $env:LOCALAPPDATA 'WarpU Home/config'
+  New-Item $localConfig -ItemType Directory -Force | Out-Null
+  $configPath=Join-Path $localConfig 'sunshine.conf'
+  if(Test-Path $configPath) { throw 'Refusing to overwrite an existing profile' }
+  @('upnp = enabled','warpu_pacing = 1','warpu_peer = 192.168.1.35') | Set-Content $configPath -Encoding ascii
+  $wroteConfig=$true
   $start = [Diagnostics.ProcessStartInfo]::new("$install\WarpUHost.exe")
   $start.WorkingDirectory=$install
   $start.UseShellExecute=$false
@@ -83,6 +94,7 @@ try {
     if (!$reply.Wait(90000) -or !$reply.Result) { throw 'No Doctor reply' }
     $probe=$reply.Result | ConvertFrom-Json
     if (!$probe.doctor -or $null -eq $probe.doctor.controller -or $null -eq $probe.doctor.audio) { throw 'Incomplete Doctor reply' }
+    if ($probe.upnp -ne $false -or $probe.pacing -ne 1) { throw 'Unexpected native network policy' }
     Write-Host ($probe.doctor | ConvertTo-Json -Compress)
     Start-Sleep 3
     $sockets=@(Get-NetTCPConnection -State Listen -OwningProcess $p.Id -ErrorAction SilentlyContinue)
@@ -99,6 +111,7 @@ try {
   }
   }
 } finally {
+  if ($configPath -and (Test-Path $configPath) -and $wroteConfig) { Remove-Item $configPath }
   Invoke-Checked "$install\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 }
 if (Get-NetFirewallRule -DisplayName 'WarpU Home - Private LAN *' -ErrorAction SilentlyContinue) { throw 'Firewall cleanup failed' }

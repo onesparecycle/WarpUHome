@@ -265,6 +265,7 @@ int main(int argc, char *argv[]) {
     config::sunshine.system_tray = false;
     config::sunshine.updates.interval = 0;
     config::sunshine.flags.reset(config::flag::PIN_STDIN);
+    config::sunshine.flags.reset(config::flag::UPNP);
   }
 #endif
   auto log_deinit_guard = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);

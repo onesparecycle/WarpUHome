@@ -57,6 +57,8 @@ namespace warpu::home {
   inline nlohmann::json snapshot() {
     nlohmann::json state;
     state["pc"] = config::nvhttp.sunshine_name;
+    state["upnp"] = config::sunshine.flags.test(config::flag::UPNP);
+    state["pacing"] = config::stream.warpu_pacing;
     state["ips"] = nlohmann::json::array();
     state["paired"] = nlohmann::json::array();
     state["requests"] = nlohmann::json::array();

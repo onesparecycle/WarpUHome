@@ -200,6 +200,7 @@ jobs:
           # Do not use this environment variable name.
           MATRIX_MSYSTEM: ${{ matrix.msystem }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          WARPU_NATIVE: ${{ matrix.name == 'WarpUHome-x64' }}
           BUILD_VERSION: ${{ inputs.release_version }}
           COMMIT: ${{ matrix.name == 'Upstream-x64' && inputs.warpu_baseline || inputs.release_commit }}
         run: |
@@ -207,6 +208,17 @@ jobs:
           NODEJS_PATH=$(cygpath "$NODEJS_PATH")
           export PATH="$PATH:$NODEJS_PATH"
 
+          publisher=LizardByte
+          site=https://app.lizardbyte.dev
+          support=$site/support
+          update='scripts/sunshine-update.ps1 {tag}'
+          if [[ "$WARPU_NATIVE" == true ]]; then
+            publisher="WarpU Home"
+            site=https://github.com/onesparecycle/WarpUHome
+            support=$site/issues
+            update=''
+            pacman -Q > msys2-packages.txt
+          fi
           mkdir -p build
           cmake \
             -B build \
@@ -216,10 +228,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSUNSHINE_ASSETS_DIR=assets \
             -DSUNSHINE_DEFAULT_UPDATE_SOURCE=github \
-            "-DSUNSHINE_DEFAULT_UPDATE_COMMAND=scripts/sunshine-update.ps1 {tag}" \
-            -DSUNSHINE_PUBLISHER_NAME="LizardByte" \
-            -DSUNSHINE_PUBLISHER_WEBSITE="https://app.lizardbyte.dev" \
-            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://app.lizardbyte.dev/support"
+            "-DSUNSHINE_DEFAULT_UPDATE_COMMAND=$update" \
+            -DSUNSHINE_PUBLISHER_NAME="$publisher" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="$site" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="$support"
           echo "::add-matcher::.github/matchers/gcc.json"
           cmake --build build
           echo "::remove-matcher owner=gcc::"
@@ -455,6 +467,18 @@ jobs:
           if ($exe.Count -ne 1) { throw 'Expected one Sunshine executable' }
           $dir = $exe[0].Directory.FullName
           Copy-Item packaging/warpu/Start-WarpU-Home.cmd $dir
+          Copy-Item msys2-packages.txt $dir
+          Copy-Item packaging/warpu/native/notices "$dir/notices" -Recurse
+          Copy-Item warpu/lan/LICENSE "$dir/notices/WarpU-LAN-MIT"
+          Copy-Item package-lock.cmake "$dir/notices/package-lock.cmake"
+          Copy-Item docs/warpu/distribution.md "$dir/notices/"
+          Set-Content "$dir/WarpU-Home-version.txt" '${{ inputs.release_version }}' -Encoding ascii
+          Get-ChildItem build/_deps -Directory -Filter '*-src' | ForEach-Object {
+            $dep=$_.Name
+            Get-ChildItem -LiteralPath $_.FullName -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE)([.-].*)?$' } | ForEach-Object {
+              Copy-Item -LiteralPath $_.FullName -Destination "$dir/notices/$dep-$($_.Name)"
+            }
+          }
           Copy-Item LICENSE "$dir/WarpU-Home-LICENSE.txt"
           Copy-Item artifacts/commit.txt "$dir/WarpU-Home-source.txt"
           Add-Content "$dir/WarpU-Home-source.txt" "https://github.com/onesparecycle/WarpUHome/tree/${{ github.sha }}"
