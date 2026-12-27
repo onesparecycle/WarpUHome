@@ -51,9 +51,10 @@ internal static class Maintenance {
 
     static string CheckRelease(bool preview,Version installed) {
         var request=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/"+Repo+"/releases?per_page=50");
-        // The standalone Framework compiler can retain legacy defaults. Negotiate
-        // using Windows policy on this one request, without changing global TLS settings.
-        request.SslProtocols=System.Security.Authentication.SslProtocols.None;
+        // Win11 has .NET Framework 4.8. Use the per-request property even when
+        // the in-box compiler references the original 4.0 framework surface.
+        var policy=typeof(HttpWebRequest).GetProperty("SslProtocols");
+        if(policy!=null) policy.SetValue(request,System.Security.Authentication.SslProtocols.None,null);
         request.UserAgent="WarpU-Home";
         request.Accept="application/vnd.github+json";
         request.Timeout=request.ReadWriteTimeout=12000;

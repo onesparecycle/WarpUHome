@@ -23,7 +23,7 @@ jobs:
           if ($start -lt 0 -or $end -lt $start) { throw 'Preview startup hook changed' }
           $code=$code.Remove($start,$end-$start).Replace('Safe(Environment.UserName)','"Player"')
           Set-Content Home.cs $code -Encoding utf8
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /codepage:65001 /out:preview.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll Home.cs packaging/warpu/native/Maintenance.cs tools\warpu_ux\Preview.cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /codepage:65001 /out:preview.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll Home.cs packaging\warpu\native\Maintenance.cs tools\warpu_ux\Preview.cs
           if ($LASTEXITCODE) { throw 'Preview compile failed' }
           ./preview.exe
       - if: always()
