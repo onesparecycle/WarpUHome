@@ -26,3 +26,5 @@ Keep the upstream capture, pairing, encryption and decoder paths as controls.
 5. Present device choice and a one-click return to defaults. Keep packet tuning in diagnostics.
 
 - [First stream on Windows 11](quick-start.md)
+
+[RC3 scope and acceptance ledger](rc3.md)
