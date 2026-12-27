@@ -2,7 +2,7 @@
 
 Goal for a fresh PC with a working display, graphics driver and an installed client on the same home LAN: see the Windows desktop on the client within three minutes of opening the extracted folder. This is a measurement target.
 
-1. Extract the entire **WarpU-Home-Windows-x64** Actions archive to a writable local folder. Keep the folder between launches. It contains the private configuration and pairings after the first launch. Do not share that folder. This unsigned preview does not install a service or controller drivers. Stop another Sunshine host first.
+1. Extract the entire **WarpU-Home-Portable-x64.zip** from [Releases](https://github.com/onesparecycle/WarpUHome/releases) to a writable local folder. Keep the folder between launches. It contains the private configuration and pairings after the first launch. Do not share that folder. This unsigned preview does not install a service or controller drivers. Stop another Sunshine host first.
 2. Run **Start-WarpU-Home.cmd**. Allow Sunshine on private networks. The launcher checks the owner of the default Web UI port and opens https://localhost:47990/ in your browser. The local certificate is self-signed. Check the URL and host before proceeding. Use the tray for a custom port. Do not enable port forwarding.
 3. Create a local login and use it in the browser login dialog. On the host dashboard choose Wii U, MacBook 12 or Moonlight. On the client, select this PC. If discovery fails, enter the displayed address on the same subnet as your client.
 4. Check the requesting device and enter its PIN on the PC. On the client, open Desktop. Use a game already running on the PC or add an app later. A paired device has permission to control your PC. Use Troubleshooting to revoke a pairing.

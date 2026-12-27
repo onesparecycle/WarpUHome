@@ -1,3 +1,15 @@
+# WarpU Home · Windows 11 x64
+
+[Download from Releases](https://github.com/onesparecycle/WarpUHome/releases) · [Первый запуск](docs/warpu/native.md) · [Portable setup](docs/warpu/quick-start.md) · [Auto Lab](docs/warpu/auto-lab.md)
+
+**Start with WarpU-Home-Setup-x64.exe.** Close any other Sunshine host first. Doctor checks this PC, then you can pair WarpU on Wii U or Moonlight using the PIN on your device. The native edition runs in your Windows session and keeps working in the tray. The portable ZIP uses the web UI and a separate configuration.
+
+Unsigned release candidates are for testing. A paired client can see and control the active desktop. Stream only to trusted devices on your private network. For release builds, verify the installer against SHA256SUMS. [How we publish](docs/warpu/releases.md).
+
+WarpU Home is an independent fork of Sunshine. The upstream project and its links follow below.
+
+---
+
 <div align="center">
   <img
     src="sunshine.svg"
