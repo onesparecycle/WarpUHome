@@ -23,6 +23,7 @@ jobs:
         with:
           node-version: '24'
       - run: |
+          python3 -m unittest discover -s tools/warpu_release -v
           grep -Fxq '### warpu_pacing' docs/configuration.md
           grep -Fxq '### warpu_peer' docs/configuration.md
           cmake -S warpu/lan -B cmake-build-lan
@@ -64,3 +65,19 @@ jobs:
           name: WarpU-Home-Setup-x64
           path: packaging/warpu/native/Output/
           if-no-files-found: error
+  upgrade:
+    needs: setup
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: WarpU-Home-Setup-x64
+          path: packaging/warpu/native/Output
+      - name: Verify RC1 and RC2 in-place upgrades
+        env:
+          WARPU_UPGRADE_RUNNER: ${{ runner.environment }}
+        run: ./packaging/warpu/native/upgrade.ps1

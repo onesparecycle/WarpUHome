@@ -132,6 +132,34 @@ namespace warpu_profiles {
   }
 
   /**
+   * @brief Resolve a verified request using one paired-client snapshot under the caller's lock.
+   * @param requests HTTPS associations for this host.
+   * @param request Exact launch or resume request.
+   * @param devices Current paired devices. A disabled or ambiguous UUID is rejected.
+   * @param path Profile file to read for that device.
+   * @param launch Destination launch state. No previous identity is consulted.
+   * @return True only when a single enabled pairing covers the request.
+   */
+  template<class Devices, class Launch>
+  bool resolve(const request_ids_t &requests, const std::shared_ptr<void> &request, const Devices &devices, const std::filesystem::path &path, Launch &launch) {
+    const auto uuid = requests.find(request);
+    if (uuid.empty()) {
+      return false;
+    }
+    const auto matches = [&uuid](const auto &device) {
+      return device.uuid == uuid;
+    };
+    const auto device = std::ranges::find_if(devices, matches);
+    if (device == devices.end() || !device->enabled || device->cert.empty() || std::ranges::count_if(devices, matches) != 1) {
+      return false;
+    }
+    launch.client_cert = device->cert;
+    launch.client_name = device->name;
+    launch.profile_pacing = load(path, device->uuid);
+    return true;
+  }
+
+  /**
    * @brief Pick a LAN preset with explicit identity precedence.
    * @param identity Preset or legacy sentinel selected for the HTTPS request.
    * @param manual Legacy preset configured by the operator.

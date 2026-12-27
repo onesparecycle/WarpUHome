@@ -38,7 +38,7 @@ internal static class Profiles {
     static SortedDictionary<string,int> Parse(string content) {
         var entries=new SortedDictionary<string,int>(StringComparer.Ordinal);
         if(content==null) return entries;
-        if(content.Length>65536) throw new InvalidDataException();
+        if(content.Length>65536 || content.Replace("\r\n","").Contains("\r")) throw new InvalidDataException();
         using(var reader=new StringReader(content)) {
             string row;
             while((row=reader.ReadLine())!=null) {
@@ -48,12 +48,39 @@ internal static class Profiles {
         }
         return entries;
     }
+    static void CheckOrdinary(string path) {
+        const FileAttributes special=FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Device;
+        if((File.GetAttributes(path)&special)!=0 || (File.GetAttributes(Path.GetDirectoryName(path))&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("An ordinary profile file is required.");
+    }
     static string Read(string path) {
         try {
-            if(new FileInfo(path).Length>65536 || (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
-                throw new InvalidDataException("Check the profile file.");
+            CheckOrdinary(path);
+            if(new FileInfo(path).Length>65536) throw new InvalidDataException("Check the profile file.");
             return Utf8.GetString(File.ReadAllBytes(path));
         } catch(FileNotFoundException) { return null; }
+    }
+    static bool TryRead(string path,out string original,out SortedDictionary<string,int> entries) {
+        original=null;
+        entries=null;
+        try {
+            original=Read(path);
+            entries=Parse(original);
+            return true;
+        } catch(InvalidDataException) { return false; }
+        catch(ArgumentException) { return false; }
+    }
+    static string Quarantine(string path,FileInfo observed) {
+        string ignored;
+        SortedDictionary<string,int> entries;
+        CheckOrdinary(path);
+        if(TryRead(path,out ignored,out entries)) throw new IOException("Profile is valid now.");
+        var current=new FileInfo(path);
+        if(observed.Length!=current.Length || observed.LastWriteTimeUtc!=current.LastWriteTimeUtc)
+            throw new IOException("Profile changed during review.");
+        string quarantine=path+".damaged."+Guid.NewGuid().ToString("N");
+        File.Move(path,quarantine);
+        return quarantine;
     }
     static void Save(string path,string original,SortedDictionary<string,int> entries) {
         var text=String.Concat(entries.Select(kv=>kv.Key+"="+kv.Value+"\n"));
@@ -72,8 +99,17 @@ internal static class Profiles {
             string path=Path.Combine(configRoot,FileName);
             string state=Path.Combine(configRoot,"sunshine_state.json");
             var devices=File.Exists(state)?Devices(File.ReadAllText(state,Utf8)):new SortedDictionary<string,string>();
-            string original=Read(path);
-            var entries=Parse(original);
+            string original;
+            SortedDictionary<string,int> entries;
+            if(!TryRead(path,out original,out entries)) {
+                var observed=new FileInfo(path);
+                observed.Refresh();
+                if(MessageBox.Show(owner,"Device timing settings are damaged. Keep the damaged file separately and reset all device timing choices? Existing manual IP timing will apply on the next connection. Your paired devices will stay connected.",
+                    "Reset damaged profiles",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+                Quarantine(path,observed);
+                MessageBox.Show(owner,"The damaged file was kept in the configuration folder. Reopen Device profiles to set up timing again.","Device profiles");
+                return;
+            }
             var keys=devices.Keys.ToArray();
             using(var f=new Form { Text="Device profiles", Font=owner.Font, StartPosition=FormStartPosition.CenterParent,
                                    ClientSize=new Size(520,360), FormBorderStyle=FormBorderStyle.FixedDialog, MaximizeBox=false, MinimizeBox=false }) {
@@ -140,11 +176,22 @@ internal static class Profiles {
             policies.Clear();
             Save(path,saved,policies);
             if(Read(path)!="") throw new Exception("Profile reset");
+            string ignored;
+            SortedDictionary<string,int> values;
             foreach(string malformed in new[]{"not-an-id=1",id+"=3",id+"=1\n"+id+"=2"}) {
                 try { Parse(malformed); throw new Exception("Invalid profile accepted"); }
                 catch(InvalidDataException) {}
                 catch(ArgumentException) {}
+                File.WriteAllText(path,malformed,Utf8);
+                if(TryRead(path,out ignored,out values)) throw new Exception("Damaged list accepted");
+                var observed=new FileInfo(path);
+                observed.Refresh();
+                string quarantine=Quarantine(path,observed);
+                if(File.Exists(path) || File.ReadAllText(quarantine,Utf8)!=malformed) throw new Exception("Quarantine failed");
             }
+            File.WriteAllText(path,saved,Utf8);
+            try { Quarantine(path,new FileInfo(path)); throw new Exception("Valid list quarantined"); } catch(IOException) {}
+            try { CheckOrdinary(dir); throw new Exception("Directory accepted"); } catch(IOException) {}
         } finally { Directory.Delete(dir,true); }
     }
 }

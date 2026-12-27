@@ -1,7 +1,7 @@
 """Regression cases for the publication policy."""
 import unittest
 
-from prepare import REPO, validate, verify_run
+from prepare import REPO, check_lab, validate, verify_run
 
 
 class Policy(unittest.TestCase):
@@ -26,3 +26,14 @@ class Policy(unittest.TestCase):
                       {"head_repository": {"full_name": "other/repo"}}, {"path": "wrong.yml"}):
             with self.assertRaises(ValueError):
                 verify_run({**run, **field}, "a"*40, "windows")
+
+    def test_lab(self):
+        files = ["LICENSE", "client-fixture/LICENSE", "WarpU Lab.exe", "lab-source.txt",
+                 "tools/warpu_lab/dashboard.py", "tools/warpu_lab/decoder_lab.py",
+                 "tools/warpu_lab/sender_report.py", "tools/warpu_lab/advisor.py",
+                 "client-fixture/src/wiiu/decoder_cases.inc"]
+        files.extend(f"client-fixture/samples/decoder/{n}.wdb" for n in range(13))
+        check_lab(files)
+        for missing in files:
+            with self.assertRaises(ValueError):
+                check_lab([name for name in files if name != missing])

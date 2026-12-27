@@ -607,26 +607,25 @@ namespace nvhttp {
 #ifdef _WIN32
   warpu_profiles::request_ids_t verified_requests;  ///< Protected by client_auth_mutex(). No association is based on user-supplied names or IP addresses.
 
-  /**
-   * @brief Select the profile of an authenticated request, checking its current pairing before use.
-   * @param request HTTPS launch or resume request.
-   * @return Identity-specific preset, stock, or legacy operation when profiles are absent.
-   */
-  int paired_profile(const req_https_t &request) {
-    std::string uuid;
-    {
-      std::lock_guard lock {client_auth_mutex()};
-      uuid = verified_requests.find(request);
-      const auto &devices = client_root.named_devices;
-      if (std::ranges::count(devices, uuid, &named_cert_t::uuid) != 1 || !std::ranges::any_of(devices, [&uuid](const auto &device) {
-            return device.enabled && device.uuid == uuid;
-          })) {
-        uuid.clear();
-      }
-    }
-    return warpu_profiles::load(platf::appdata() / "warpu-profiles-v1.txt", uuid);
-  }
 #endif
+
+  /**
+   * @brief Keep the native client's name, certificate and policy bound to one verified request.
+   * @param request HTTPS launch or resume request.
+   * @param session Destination launch state.
+   * @return False when a native request no longer resolves to an enabled pairing.
+   */
+  bool bind_launch_client([[maybe_unused]] const req_https_t &request, rtsp_stream::launch_session_t &session) {
+#ifdef _WIN32
+    if (platf::is_home_host()) {
+      std::lock_guard lock {client_auth_mutex()};
+      return warpu_profiles::resolve(verified_requests, request, client_root.named_devices, platf::appdata() / "warpu-profiles-v1.txt", session);
+    }
+#endif
+    session.client_cert = last_verified_client_cert;
+    session.client_name = last_verified_client_name;
+    return true;
+  }
 
   /**
    * @brief Create launch session.
@@ -683,8 +682,6 @@ namespace nvhttp {
       launch_session->rtsp_iv_counter = 0;
     }
     launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
-    launch_session->client_cert = last_verified_client_cert;
-    launch_session->client_name = last_verified_client_name;
 
     // Generate the unique identifiers for this connection that we will send later during RTSP handshake
     std::array<unsigned char, 8> raw_payload;
@@ -1577,11 +1574,12 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
-#ifdef _WIN32
-    if (platf::is_home_host()) {
-      launch_session->profile_pacing = paired_profile(request);
+    if (!bind_launch_client(request, *launch_session)) {
+      tree.put("root.gamesession", 0);
+      tree.put("root.<xmlattr>.status_code", 401);
+      tree.put("root.<xmlattr>.status_message", "Reconnect with an enabled paired device");
+      return;
     }
-#endif
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1697,11 +1695,12 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
-#ifdef _WIN32
-    if (platf::is_home_host()) {
-      launch_session->profile_pacing = paired_profile(request);
+    if (!bind_launch_client(request, *launch_session)) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 401);
+      tree.put("root.<xmlattr>.status_message", "Reconnect with an enabled paired device");
+      return;
     }
-#endif
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at

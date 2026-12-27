@@ -52,6 +52,7 @@ jobs:
             lab-source.txt
             tools/warpu_lab/Launcher.cs
             docs/warpu/auto-lab.md
+            docs/warpu/telemetry.md
             tools/warpu_lab/*.py
             tools/warpu_lab/requirements.txt
             client-fixture/LICENSE
@@ -67,6 +68,13 @@ jobs:
             client-fixture/samples/decoder/*.wdb
             client-fixture/src/wiiu/decoder_cases.inc
             tools/warpu_lab/*.md
+      - name: Render lab screens
+        run: python tools/warpu_lab/preview.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WarpU-Lab-UI
+          path: lab-preview/*.png
+          if-no-files-found: error
   session-zero:
     runs-on: windows-2025
     timeout-minutes: 5

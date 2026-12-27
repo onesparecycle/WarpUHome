@@ -98,7 +98,7 @@ internal sealed class Home : Form {
         Add(rail,device,26,305,196,32);
         var install=Link("Get the client app");
         install.LinkColor=install.VisitedLinkColor=Color.White;
-        install.Click+=delegate { OpenPage(device.Text.StartsWith("Wii U")?"https://github.com/onesparecycle/moonlight-wiiu/releases":"https://moonlight-stream.org/"); };
+        install.Click+=delegate { ClientHelp(); };
         Add(rail,install,26,352,202,36);
         var local=TextLine(205,32,9);
         local.ForeColor=Color.FromArgb(184,207,220);
@@ -154,6 +154,9 @@ internal sealed class Home : Form {
         }
         Add(doctor,check,0,202,120,38);
         Add(doctor,skip,130,202,356,38);
+        skip.BackColor=Color.White;
+        skip.ForeColor=Teal;
+        skip.FlatAppearance.BorderSize=0;
         Add(doctor,restoreState,132,202,245,38);
         restoreState.Visible=false;
         restoreState.Click+=async delegate { await RestorePairings(); };
@@ -167,6 +170,9 @@ internal sealed class Home : Form {
         pin.UseSystemPasswordChar=true;
         pin.ShortcutsEnabled=true;
         send.Text="Connect";
+        send.EnabledChanged+=delegate {
+            send.BackColor=send.Enabled?Teal:Color.FromArgb(221,232,233);
+        };
         Add(pair,pin,2,55,196,50);
         Add(pair,send,214,54,264,49);
         var warning=TextLine(479,53,10);
@@ -204,6 +210,7 @@ internal sealed class Home : Form {
             InitTray();
             try {
                 using(var key=Registry.CurrentUser.OpenSubKey(DeviceKey)) {
+                    if(key!=null && Convert.ToString(key.GetValue("Dark"))=="1") Theme(true);
                     string value=key==null?null:key.GetValue("Client") as string;
                     if(value=="Wii U") value="Wii U GamePad";
                     if(value!=null && device.Items.Contains(value)) device.SelectedItem=value;
@@ -232,6 +239,29 @@ internal sealed class Home : Form {
     readonly LinkLabel manual=Link("Can't find this PC?");
     static LinkLabel Link(string text) {
         return new LinkLabel {Text=text,LinkColor=Teal,VisitedLinkColor=Teal,TextAlign=ContentAlignment.MiddleLeft,Cursor=Cursors.Hand};
+    }
+    void ClientHelp() {
+        bool wii=device.Text.StartsWith("Wii U");
+        string steps=wii?
+            "1. Choose the WarpU package for your Wii U homebrew environment.\r\n\r\n2. Back up your SD card. For a fresh install, copy the wiiu folder to the card root. For upgrades preserve your configuration and keys.\r\n\r\n3. Open WarpU, select this PC under Computers and press A to pair.":
+            "1. Install Moonlight on your "+device.Text+".\r\n\r\n2. Connect your controller to that device. On a Mac, use Bluetooth or USB.\r\n\r\n3. Open Moonlight on the same home network and select this PC.";
+        if(MessageBox.Show(this,steps+"\r\n\r\nOpen the download page in your browser?","Get the client app",MessageBoxButtons.YesNo)==DialogResult.Yes)
+            OpenPage(wii?"https://github.com/onesparecycle/moonlight-wiiu/releases":"https://moonlight-stream.org/");
+    }
+    bool dark;
+    void Theme(bool night) {
+        dark=night;
+        BackColor=night?Color.FromArgb(29,46,70):Color.White;
+        Color text=night?Color.White:Ink, accent=night?Mint:Teal;
+        foreach(Control item in Controls.Cast<Control>().Concat(pair.Controls.Cast<Control>()).Concat(doctor.Controls.Cast<Control>())) {
+            var link=item as LinkLabel;
+            if(link!=null) link.LinkColor=link.VisitedLinkColor=accent;
+            else if(item is Label) item.ForeColor=text;
+        }
+        live.BackColor=night?Color.FromArgb(20,66,73):Color.FromArgb(232,247,243);
+        live.ForeColor=phase.ForeColor=skip.ForeColor=accent;
+        skip.BackColor=BackColor;
+        if(ok!=null) DrawRows();
     }
     void OpenPage(string url) {
         try { Process.Start(new ProcessStartInfo(url){UseShellExecute=true}); }
@@ -286,6 +316,13 @@ internal sealed class Home : Form {
         var login=new ToolStripMenuItem("Start in tray when I sign in") {Checked=startup.Checked,Enabled=startup.Enabled};
         login.Click+=delegate { startup.Checked=!startup.Checked; };
         menu.Items.Add(login);
+        var night=new ToolStripMenuItem("Dark home screen") {Checked=dark};
+        night.Click+=delegate {
+            Theme(!dark);
+            try { using(var key=Registry.CurrentUser.CreateSubKey(DeviceKey)) key.SetValue("Dark",dark?1:0); }
+            catch(Exception) { result.Text="Theme applies until the next launch."; }
+        };
+        menu.Items.Add(night);
         menu.Items.Add("Hide to tray",null,delegate { ToTray(); });
         menu.Items.Add("Stop host and exit",null,delegate { ExitHome(); });
         menu.Closed+=delegate { BeginInvoke(new Action(menu.Dispose)); };
@@ -324,14 +361,20 @@ internal sealed class Home : Form {
         if(!request) { pin.Clear(); nameBox.Visible=false; if(String.IsNullOrWhiteSpace(nameBox.Text)) nameBox.Text=device.Text; }
         phase.Text=request?"03    /    PAIRING":play?"NOW PLAYING":ready?"CONNECTED DEVICES":"02    /    FIND YOUR PC";
         heading.Text=request?"Enter the four-digit PIN":play?"Streaming now":ready?"Ready to play":"Connect your device";
+        if(!request && !play && result.Text.StartsWith("Pairing failed")) {
+            phase.Text="PAIRING INCOMPLETE";
+            heading.Text="Try a new PIN";
+        }
         string app=device.Text.StartsWith("Wii U")?"WarpU":"Moonlight";
         detail.Text=request?"Check the request below. Enter the code shown on your "+device.Text+".":
             play?"Your game session is open. Check the picture, sound and controller on your device.":
-            ready?"Open "+app+", choose "+pcName+" and launch a game or Steam Big Picture.":
+            ready?"In "+app+", choose "+pcName+" and open Desktop to test the picture, sound and controller.":
             "Open "+app+" on your "+device.Text+" and select the PC shown below.";
+        if(!request && !play && result.Text.StartsWith("Pairing failed"))
+            detail.Text="Choose this PC again on the device you want to add. Existing pairings are unchanged.";
         if(!request && !play) live.Text=ready?"PAIRED DEVICES    /    "+pairedIds.Length+"\r\n"+paired.Text.Split('·')[0].Trim():"PC NAME\r\n"+pcName;
         if(changed) {
-            if(play || ready || (next==Page.Waiting && !result.Text.StartsWith("Pairing failed"))) result.Text="";
+            if(!request && !result.Text.StartsWith("Pairing failed")) result.Text="";
             if(request) { result.Text=""; if(ids.Length==1) pin.Focus(); else pending.Focus(); }
         }
     }
@@ -377,9 +420,9 @@ internal sealed class Home : Form {
         string[] codecs={"H.264","HEVC","AV1","MPEG-2","H.263+"};
         int format=Convert.ToInt32(stream["codec"]);
         string name=Safe(stream["name"]);
-        return (name.Length==0?"Moonlight":name.Substring(0,Math.Min(name.Length,20)))+"   •   "+
-            stream["width"]+" × "+stream["height"]+"   •   "+stream["fps"]+" FPS target   •   "+
-            (format>=0 && format<codecs.Length?codecs[format]:"Video")+"   •   "+stream["kbps"]+" kbps";
+        return (name.Length==0?"Moonlight":name.Substring(0,Math.Min(name.Length,20)))+"  ·  "+
+            stream["width"]+" × "+stream["height"]+"  ·  "+stream["fps"]+" FPS target  ·  "+
+            (format>=0 && format<codecs.Length?codecs[format]:"Video")+"  ·  "+stream["kbps"]+" kbps";
     }
     void ShowActivity(Map state) {
         var streams=Items(state,"streams").Cast<Map>().ToArray();
@@ -668,11 +711,12 @@ internal sealed class Home : Form {
         doctor.Visible=true;
         check.Visible=true; AcceptButton=null;
         if(ok==null) return;
-        skip.Visible=ok[0] && (string)rows[1].Tag!="";
+        bool canContinue=ok[0] && !String.IsNullOrEmpty(rows[1].Tag as string);
+        skip.Visible=canContinue;
         skip.Text=!ok[4] || !ok[5]?"Try anyway · PC may be unreachable":!ok[3]?"Continue without a gamepad":!ok[2]?"Continue without sound":!ok[1]?"Use software encoding":"Continue";
-        heading.Text=ok.All(x=>x)?"PC checks complete":!ok[3]?"Set up your controller":"Check this PC";
-        detail.Text=!ok[3]?"Windows needs a virtual controller to receive your gamepad input. Install or retry the driver below.":"Use the action beside a warning. Checking again restarts the host and stops ongoing streams.";
-        result.Text=skip.Visible?"Checking again restarts the host.":"An active display and a working H.264 encoder are required.";
+        heading.Text=ok.All(x=>x)?"PC checks complete":!ok[0]?"Connect a display":!ok[3]?"Set up your controller":"Check this PC";
+        detail.Text=!ok[0]?"Windows needs an active screen. Connect or wake the monitor and check again.":!ok[3]?"Windows needs a virtual controller to receive your gamepad input. Install or retry the driver below.":"Use the action beside a warning. Checking again restarts the host and stops ongoing streams.";
+        result.Text=canContinue?"Checking again restarts the host.":"An active display and a working H.264 encoder are required.";
     }
     void ShowPair() {
         page=Page.Waiting;
@@ -763,12 +807,12 @@ internal sealed class Home : Form {
         for(int i=0;i<rows.Length;i++) {
             if(i==2 && !sampleSeen && ok[i]) {
                 rows[i].Text="Idle     Sound not confirmed";
-                rows[i].ForeColor=Color.SaddleBrown;
+                rows[i].ForeColor=dark?Color.Gold:Color.SaddleBrown;
                 fixes[i].Visible=false;
                 continue;
             }
             rows[i].Text=(ok[i]?"OK     ":"Check    ")+labels[i];
-            rows[i].ForeColor=ok[i]?Color.DarkGreen:Color.SaddleBrown;
+            rows[i].ForeColor=ok[i]?(dark?Mint:Color.DarkGreen):(dark?Color.Gold:Color.SaddleBrown);
             fixes[i].Visible=!ok[i];
         }
     }
@@ -895,8 +939,12 @@ internal sealed class Home : Form {
             var response=await Exchange(request);
             if(!stopping && (bool)response["approved"]) {
                 RememberDevice();
+                var previous=pairedIds;
                 result.Text="Paired. Select Desktop or Steam Big Picture on your device. Check the gamepad and sound.";
                 UpdateState(await Exchange("status"));
+                var added=pairedIds.Except(previous).ToArray();
+                if(added.Length==1) paired.SelectedIndex=Array.IndexOf(pairedIds,added[0]);
+                RenderPage();
             } else if(!stopping) result.Text="Pairing failed. Request a fresh PIN. If it repeats, check free space and access to your Windows profile.";
         } catch(Exception e) { if(!stopping) Failure(e); }
         finally { busy=false; device.Enabled=nameBox.Enabled=true; pending.Enabled=ids.Length>0; ValidatePin(); }

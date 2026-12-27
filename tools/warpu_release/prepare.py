@@ -78,6 +78,16 @@ def download(artifacts, name, target, source):
         return archive.namelist()
 
 
+def check_lab(files):
+    """Require the operator dashboard and the full stock decoder pack."""
+    check({"LICENSE", "client-fixture/LICENSE", "WarpU Lab.exe", "lab-source.txt",
+           "tools/warpu_lab/dashboard.py", "tools/warpu_lab/decoder_lab.py",
+           "tools/warpu_lab/sender_report.py", "tools/warpu_lab/advisor.py",
+           "client-fixture/src/wiiu/decoder_cases.inc"} <= set(files), "Incomplete lab")
+    check(len({f for f in files if f.startswith("client-fixture/samples/decoder/")
+               and f.endswith(".wdb")}) == 13, "Missing decoder clips")
+
+
 def main():
     """Package verified binaries and source into a flat release directory."""
     spec = json.loads(Path("releases/warpu.json").read_text())
@@ -89,9 +99,11 @@ def main():
     subprocess.run(["bash", "tools/warpu_release/sources.sh"], env=dict(os.environ, SOURCE=source), check=True)
     lab = wait_for_run(spec["lab"], source, "lab", {"compare", "session-zero"})
     files = download(lab, "WarpU-Auto-Lab", OUT / "WarpU-Auto-Lab.zip", source)
-    check("LICENSE" in files and "client-fixture/LICENSE" in files, "Lab notices missing")
+    check_lab(files)
+    with zipfile.ZipFile(OUT / "WarpU-Auto-Lab.zip") as archive:
+        check(archive.read("lab-source.txt").decode("ascii").strip() == source, "Dashboard revision")
     windows = wait_for_run(spec["windows"], source, "windows", {
-        "doctor", "checks", "windows / WarpUHome-x64", "windows / Upstream-x64", "setup"})
+        "doctor", "checks", "windows / WarpUHome-x64", "windows / Upstream-x64", "preview / preview", "setup", "upgrade"})
     portable = OUT / "WarpU-Home-Portable-x64.zip"
     files = download(windows, "WarpU-Home-Windows-x64", portable, source)
     check({"sunshine.exe", "Start-WarpU-Home.cmd", "WarpU-Home-LICENSE.txt",

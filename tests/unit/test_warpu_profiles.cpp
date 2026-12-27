@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
 
 // local includes
 #include <src/warpu_profiles.h>
@@ -32,6 +33,48 @@ TEST(WarpUProfiles, InterleavedVerifiedRequestsNeverShareAnIdentity) {
   first.reset();
   requests.bind(second, mac);
   EXPECT_TRUE(requests.find(first).empty());
+}
+
+TEST(WarpUProfiles, InterleavedLaunchAndResumeBindNameCertificateAndPolicyTogether) {
+  struct pairing_t {
+    std::string uuid;  ///< Host-generated pairing.
+    std::string name;  ///< Friendly device name.
+    std::string cert;  ///< Synthetic certificate marker.
+    bool enabled;  ///< Current authorization state.
+  };
+
+  struct session_t {
+    std::string client_name;  ///< Name used by the desktop UI.
+    std::string client_cert;  ///< Identity used by disconnect and input routing.
+    int profile_pacing {};  ///< Policy of the same identity.
+  };
+
+  const auto path = std::filesystem::path {SUNSHINE_TEST_BIN_DIR} / "warpu-test-requests.txt";
+  std::ofstream(path, std::ios::binary) << tv << "=1\n"
+                                        << mac << "=2\n";
+  std::vector<pairing_t> devices {{tv, "TV", "fixture-a", true}, {mac, "Mac", "fixture-b", true}};
+  warpu_profiles::request_ids_t requests;
+  auto first = std::make_shared<int>(1);
+  auto second = std::make_shared<int>(2);
+  requests.bind(first, tv);
+  requests.bind(second, mac);
+  session_t session;
+  EXPECT_TRUE(warpu_profiles::resolve(requests, first, devices, path, session));
+  EXPECT_EQ(session.client_name, "TV");
+  EXPECT_EQ(session.client_cert, "fixture-a");
+  EXPECT_EQ(session.profile_pacing, 1);
+  EXPECT_TRUE(warpu_profiles::resolve(requests, second, devices, path, session));
+  EXPECT_EQ(session.client_name, "Mac");
+  EXPECT_EQ(session.client_cert, "fixture-b");
+  EXPECT_EQ(session.profile_pacing, 2);
+  EXPECT_FALSE(warpu_profiles::resolve(requests, std::make_shared<int>(1), devices, path, session));
+  devices.front().enabled = false;
+  EXPECT_FALSE(warpu_profiles::resolve(requests, first, devices, path, session));
+  devices.push_back(devices.back());
+  EXPECT_FALSE(warpu_profiles::resolve(requests, second, devices, path, session));
+  devices.clear();
+  EXPECT_FALSE(warpu_profiles::resolve(requests, second, devices, path, session));
+  std::filesystem::remove(path);
 }
 
 TEST(WarpUProfiles, InvalidOrAmbiguousTablesChooseStock) {

@@ -200,7 +200,39 @@ class Dashboard:
         self.button("Choose builds and prepare", self.prepare)
         self.button("Resume a local session", self.resume)
         self.button("Wii U decoder benchmark", self.decoder)
+        self.button("Inspect sender timing", self.sender)
         self.button("Read the test procedure", lambda: os.startfile(BASE / "docs/warpu/auto-lab.md"))
+
+    def sender(self):
+        if self.busy:
+            return
+        self.screen("Inspect sender timing")
+        self.line("Choose a completed WarpU trace with frames.csv, batches.csv and summary.csv. This measures software send calls on the PC.")
+        self.line("No client latency, recovery or Wi-Fi performance can be inferred from these files alone.")
+        self.button("Trace instructions", lambda: os.startfile(BASE / "docs/warpu/telemetry.md"))
+
+        def analyze(simulate):
+            if self.busy:
+                return
+            folder = filedialog.askdirectory(title="Completed trace from a single stream")
+            if not folder:
+                return
+            dest = Path(folder) / ("sender-" + uuid.uuid4().hex[:8] + ".json")
+            args = [str(PYTHON), "-B", str(HERE / "sender_report.py"), folder, "--out", str(dest)]
+            if simulate:
+                args.append("--replay")
+
+            def done(_):
+                row = lab.read(dest)["measured_sender"]["all"]
+                self.status.configure(text=f"{row['frames']} frames, {row['queued_frames']} queued. "
+                                      f"Sender p95 {row['sender_us']['p95']} µs. Saved {dest}")
+
+            self.job("Checking all frames and batches…", lambda: run_tool(args), done)
+
+        self.button("Measure sender trace", lambda: analyze(False))
+        self.line("Optional offline simulation    /    20 Mbps, 32 packets, 1% random loss and periodic bursts. The model never touches your network.")
+        self.button("Measure and simulate", lambda: analyze(True))
+        self.button("Back", lambda: None if self.busy else self.setup())
 
     def decoder(self):
         if self.busy:
@@ -377,6 +409,17 @@ class Dashboard:
             self.line("Medians and three paired differences. Review spread and camera resolution before drawing conclusions.")
             ttk.Label(self.body, text=render_report(lab.read(report)), font=("Consolas", 10)).pack(anchor="w")
             self.line("Share only comparison.json. Restore the normal host and verify your original pairing.")
+            def advice():
+                import advisor
+                try:
+                    note = advisor.advise(self.root, mode.get())
+                    messagebox.showinfo("Offline advisor", note["message"])
+                except (ValueError, KeyError, OSError) as exc:
+                    messagebox.showerror("No recommendation", str(exc))
+            mode = tk.StringVar(value="auto")
+            ttk.Combobox(self.body, textvariable=mode, state="readonly",
+                         values=["auto", "quality", "latency"]).pack(anchor="w")
+            self.button("Suggest settings for the next trial", advice)
             self.button("Open results folder", lambda: os.startfile(self.root))
             self.button("New comparison", self.setup)
         else:

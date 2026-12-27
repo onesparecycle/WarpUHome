@@ -80,9 +80,19 @@ internal sealed partial class Home {
             form.Show();
             if(form.page!=Page.Playing || form.pin.Visible || !form.live.Visible) throw new Exception("Tray transition failed");
             form.SavePreview("07-playing");
+            form.Theme(true);
+            form.SavePreview("08-dark");
+            form.Theme(false);
             state["streams"]=new object[0];
             form.UpdateState(state);
             if(form.page!=Page.Ready) throw new Exception("Stream did not return to Ready");
+            state["requests"]=request;
+            form.UpdateState(state);
+            form.result.Text="Pairing failed. Request a fresh PIN.";
+            state["requests"]=new object[0];
+            form.UpdateState(state);
+            if(!form.result.Text.StartsWith("Pairing failed") || form.heading.Text!="Try a new PIN")
+                throw new Exception("Second client failure hidden");
         }
     }
 }
