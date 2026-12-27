@@ -49,7 +49,7 @@ sealed class Probe : ServiceBase {
                 Ready(control);
                 if(!baseline.SequenceEqual(Finish(control))) throw new Exception("A is not repeatable");
             }
-            return "PASS sid="+user.Value+" session=0 processes="+a.Id+","+b.Id+" firstDelta="+delta+" each "+baseline.Last();
+            return "PASS sid="+user.Value+" session=0 processes="+a.Id+","+b.Id+" firstDelta="+delta+" each "+baseline.Last()+"\n"+a.StandardError.ReadToEnd()+b.StandardError.ReadToEnd();
         }
     }
 

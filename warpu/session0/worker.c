@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 // CI fixture only. Link the pinned test core locally. No ROM, desktop or audio endpoint.
+#include "libretro.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "libretro.h"
+#ifdef _WIN32
+  #include "surface.h"
+#endif
 
 static unsigned tick, frames, polls, samples;
 static bool player_b, signal_seen, xrgb;
 
 static bool environment(unsigned cmd, void *data) {
   if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
-    xrgb = *(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_XRGB8888;
+    xrgb = *(enum retro_pixel_format *) data == RETRO_PIXEL_FORMAT_XRGB8888;
     return xrgb;
   }
   return cmd == RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME;
@@ -20,14 +24,24 @@ static void video(const void *pixels, unsigned width, unsigned height, size_t pi
   if (!pixels || !xrgb || width != 320 || height != 240 || pitch < width * 4 || frames != tick) {
     exit(4);
   }
+#ifdef _WIN32
+  if (!tick) {
+    HRESULT hw = test_surface(D3D_DRIVER_TYPE_HARDWARE, pixels, (UINT) pitch);
+    HRESULT warp = test_surface(D3D_DRIVER_TYPE_WARP, pixels, (UINT) pitch);
+    fprintf(stderr, "D3D11 hardware=0x%08lx WARP=0x%08lx\n", (unsigned long) hw, (unsigned long) warp);
+    if (FAILED(hw) && FAILED(warp)) {
+      exit(7);
+    }
+  }
+#endif
   uint32_t hash = 2166136261u;
   for (unsigned y = 0; y < height; ++y) {
-    const uint8_t *row = (const uint8_t *)pixels + y * pitch;
+    const uint8_t *row = (const uint8_t *) pixels + y * pitch;
     for (unsigned x = 0; x < width * 4; ++x) {
       hash = (hash ^ row[x]) * 16777619u;
     }
   }
-  printf("%08x\n", (unsigned)hash);
+  printf("%08x\n", (unsigned) hash);
   ++frames;
 }
 
