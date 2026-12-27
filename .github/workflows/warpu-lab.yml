@@ -48,3 +48,18 @@ jobs:
             client-fixture/tools/optics.py
             client-fixture/tools/autolab.py
             client-fixture/tools/lab_target.py
+  session-zero:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: libretro/libretro-samples
+          ref: 7c2ad112d7a5176de2191e473369668da8946b16
+          path: fixture
+          persist-credentials: false
+          sparse-checkout: tests/test
+      - run: ./warpu/session0/check.ps1
