@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.20)
+project(WarpULan LANGUAGES CXX)
+add_library(warpu_lan INTERFACE)
+target_include_directories(warpu_lan INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(warpu_lan INTERFACE cxx_std_20)
+add_executable(warpu_schedule schedule.cpp)
+target_link_libraries(warpu_schedule PRIVATE warpu_lan)
+enable_testing()
+add_test(NAME schedule COMMAND warpu_schedule)
+set_tests_properties(schedule PROPERTIES PASS_REGULAR_EXPRESSION "mac12,1440,900,32768,32,4,1000,875")
