@@ -81,8 +81,8 @@ const themeColors = {
     textMuted: 'rgb(108, 117, 125)',
     primary: 'rgb(13, 110, 253)',
     onPrimary: 'rgb(255, 255, 255)',
-    navbarText: 'rgb(89, 68, 0)',
-    navbarTextMuted: 'rgb(127, 97, 0)',
+    navbarText: 'rgb(255, 255, 255)',
+    navbarTextMuted: 'rgb(211, 226, 239)',
   },
   dark: {
     background: 'rgb(33, 37, 41)',
@@ -94,8 +94,8 @@ const themeColors = {
     textMuted: 'rgb(173, 181, 189)',
     primary: 'rgb(13, 110, 253)',
     onPrimary: 'rgb(255, 255, 255)',
-    navbarText: 'rgb(89, 68, 0)',
-    navbarTextMuted: 'rgb(127, 97, 0)',
+    navbarText: 'rgb(255, 255, 255)',
+    navbarTextMuted: 'rgb(211, 226, 239)',
   },
 }
 
@@ -132,7 +132,7 @@ function componentCases(colors) {
     ['breadcrumb link', '<ol class="breadcrumb"><li class="breadcrumb-item"><a href="#">Page</a></li></ol>', 'a', { color: colors.primary }],
     ['active breadcrumb', '<ol class="breadcrumb"><li class="breadcrumb-item active">Page</li></ol>', '.breadcrumb-item', { color: colors.textMuted }],
     ['page link', '<ul class="pagination"><li class="page-item"><a class="page-link">1</a></li></ul>', '.page-link', { color: colors.text }],
-    ['navbar link', '<nav class="navbar navbar-expand-lg navbar-sunshine"><ul class="navbar-nav"><li><a class="nav-link">Page</a></li></ul></nav>', '.nav-link', { color: colors.navbarTextMuted, paddingTop: '8px', paddingRight: '16px', paddingBottom: '8px', paddingLeft: '16px' }],
+    ['navbar link', '<nav class="navbar navbar-expand-xl navbar-sunshine"><ul class="navbar-nav"><li><a class="nav-link">Page</a></li></ul></nav>', '.nav-link', { color: colors.navbarTextMuted, paddingTop: '8px', paddingRight: '16px', paddingBottom: '8px', paddingLeft: '16px' }],
     ['simple navbar theme control', '<nav class="navbar navbar-sunshine"><button class="nav-link">Theme</button></nav>', 'button', { color: colors.navbarTextMuted, paddingTop: '8px', paddingRight: '16px', paddingBottom: '8px', paddingLeft: '16px' }],
     ['active navbar link', '<nav class="navbar-sunshine"><ul class="navbar-nav"><li><a class="nav-link active">Page</a></li></ul></nav>', '.nav-link', { color: colors.navbarText }],
     ['open navbar dropdown', '<nav class="navbar-sunshine"><ul class="navbar-nav"><li><button class="nav-link dropdown-toggle show">Menu</button></li></ul></nav>', 'button', { color: colors.navbarText }],
