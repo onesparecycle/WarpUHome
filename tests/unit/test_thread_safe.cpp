@@ -128,3 +128,19 @@ TEST(ThreadSafeQueue, RejectsItemsAfterStop) {
 
   EXPECT_FALSE(queue.raise(1));
 }
+
+/**
+ * @brief A sender backlog check observes pending packets without consuming them.
+ */
+TEST(ThreadSafeQueue, PeekObservesBacklogWithoutConsumingIt) {
+  safe::queue_t<int> queue;
+  EXPECT_FALSE(queue.peek());
+  ASSERT_TRUE(queue.raise(1));
+  EXPECT_TRUE(queue.peek());
+  EXPECT_TRUE(queue.peek());
+  EXPECT_EQ(queue.pop(), 1);
+  EXPECT_FALSE(queue.peek());
+  ASSERT_TRUE(queue.raise(2));
+  queue.stop();
+  EXPECT_FALSE(queue.peek());
+}

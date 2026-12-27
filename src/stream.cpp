@@ -22,6 +22,7 @@
 #include "compat/moonlight.h"
 
 // local includes
+#include "../warpu/lan/lan_pacer.h"
 #include "config.h"
 #include "display_device.h"
 #include "globals.h"
@@ -523,6 +524,8 @@ namespace stream {
     struct {
       std::string ping_payload;  ///< Payload expected from video-channel ping packets.
 
+      int pacing_preset = 0;  ///< Validated once before publishing the first video packet.
+      std::uint64_t paced_frames = 0;  ///< Number of frames scheduled by the LAN policy.
       int lowseq;  ///< Next base sequence number for video RTP packets.
       udp::endpoint peer;  ///< Client UDP endpoint for the video channel.
 
@@ -1754,6 +1757,7 @@ namespace stream {
       }
 
       auto fecPercentage = config::stream.fec_percentage;
+      const auto encoded_bytes = payload.size();
 
       // Insert space for packet headers
       auto blocksize = session->config.packetsize + MAX_RTP_HEADER_SIZE;
@@ -1820,6 +1824,18 @@ namespace stream {
         // Generic Segmentation Offload on Linux can't do more than 64.
         send_batch_size = std::min<size_t>(64, send_batch_size);
 
+        // A single FEC block gives us the exact packet count (including parity)
+        // without changing the order in which larger frames are encoded and sent.
+        warpu::pacing_plan_t pacing {};
+        const auto preset = session->video.pacing_preset;
+        if (preset && fec_blocks_needed == 1) {
+          const auto &mode = session->config.monitor;
+          pacing = warpu::plan(preset, mode.videoFormat, mode.width, mode.height, mode.framerate, encoded_bytes, packets->peek());
+          if (pacing.window_us) {
+            send_batch_size = std::min<size_t>(send_batch_size, pacing.batch_packets);
+          }
+        }
+
         // Don't ignore the last ratecontrol group of the previous frame
         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());
 
@@ -1869,6 +1885,7 @@ namespace stream {
           };
 
           size_t next_shard_to_send = 0;
+          const auto pacing_start = pacing.window_us ? std::chrono::steady_clock::now() : ratecontrol_frame_start;
 
           // RTP video timestamps use a 90 KHz clock and the frame_timestamp from when the frame was captured
           // When a timestamp isn't available (duplicate frames), the timestamp from rate control is used instead.
@@ -1934,6 +1951,16 @@ namespace stream {
                 ratecontrol_group_packets_sent = 0;
               }
 
+              // Keep the stock bandwidth ceiling. Never add relative sleeps or
+              // hold a queued frame behind additional experimental deadlines.
+              if (pacing.window_us && next_shard_to_send) {
+                const auto deadline = pacing_start + std::chrono::microseconds(pacing.due_us(next_shard_to_send, shards.size()));
+                const auto now = std::chrono::steady_clock::now();
+                if (now < deadline && !packets->peek()) {
+                  timer->sleep_for(deadline - now);
+                }
+              }
+
               size_t current_batch_size = x - next_shard_to_send + 1;
               batch_info.block_offset = next_shard_to_send;
               batch_info.block_count = current_batch_size;
@@ -1964,6 +1991,13 @@ namespace stream {
               ratecontrol_frame_packets_sent += current_batch_size;
               next_shard_to_send = x + 1;
             }
+          }
+
+          if (pacing.window_us && (++session->video.paced_frames % 120) == 1) {
+            const auto span = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - pacing_start);
+            BOOST_LOG(info) << "WarpU schedule preset="sv << preset << " frame="sv << packet->frame_index()
+                            << " bytes="sv << encoded_bytes << " shards="sv << shards.size()
+                            << " batch="sv << send_batch_size << " window_us="sv << pacing.window_us << " span_us="sv << span.count();
           }
 
           // remember this in case the next frame comes immediately
@@ -2295,6 +2329,16 @@ namespace stream {
 
     // Enable local prioritization and QoS tagging on video traffic if requested by the client
     auto address = session->video.peer.address();
+    if (config::stream.warpu_pacing != 0) {
+      const auto peer = net::normalize_address(address).to_string();
+      const auto &mode = session->config.monitor;
+      if (peer == config::stream.warpu_peer && net::from_address(peer) == net::LAN) {
+        session->video.pacing_preset = config::stream.warpu_pacing;
+      }
+      BOOST_LOG(info) << "WarpU LAN preset="sv << session->video.pacing_preset
+                      << " mode="sv << mode.width << "x"sv << mode.height << " fps="sv << mode.framerate
+                      << " codec="sv << mode.videoFormat << " packet="sv << session->config.packetsize;
+    }
     session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, config::stream.dscp_tagging && session->config.videoQosType != 0);
 
     BOOST_LOG(debug) << "Start capturing Video"sv;

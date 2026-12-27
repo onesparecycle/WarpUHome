@@ -300,6 +300,27 @@ TEST_F(ConfigPersistenceTest, ParsesHexIntegersWiderThanAnInt) {
   EXPECT_EQ(config::video.min_threads, 0x34567890);
 }
 
+TEST_F(ConfigPersistenceTest, ParsesWarpULanSelectionAndRejectsUnknownPresets) {
+  const auto original_stream = config::stream;
+  const auto restore_stream = util::fail_guard([original_stream]() {
+    config::stream = original_stream;
+  });
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+
+  config::stream.warpu_pacing = 0;
+  config::apply_config_for_test("warpu_pacing = 3\n");
+  EXPECT_EQ(config::stream.warpu_pacing, 0);
+  config::apply_config_for_test("warpu_pacing = 1\nwarpu_peer = 192.168.1.25\n");
+  EXPECT_EQ(config::stream.warpu_pacing, 1);
+  EXPECT_EQ(config::stream.warpu_peer, "192.168.1.25");
+  config::apply_config_for_test("warpu_pacing = 2\n");
+  EXPECT_EQ(config::stream.warpu_pacing, 2);
+  config::apply_config_for_test("warpu_pacing = 0\n");
+  EXPECT_EQ(config::stream.warpu_pacing, 0);
+}
+
 TEST_F(ConfigPersistenceTest, ParsesFecPercentagesAndRejectsOutOfRangeValues) {
   const auto original_stream = config::stream;
   const auto restore_stream = util::fail_guard([original_stream]() {

@@ -279,6 +279,8 @@ namespace config {
     // Limit the packetsize to avoid fragmentation on a low MTU link
     int packetsize;  ///< Maximum payload size for network packets.
 
+    int warpu_pacing = 0;  ///< Optional LAN sender preset (0 off, 1 Wii U, 2 MacBook 12).
+    std::string warpu_peer;  ///< Numeric address of the one opt-in receiver.
     bool dscp_tagging;  ///< Allow DSCP tagging of audio and video traffic when requested by the client.
   };
 

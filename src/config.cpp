@@ -823,6 +823,8 @@ namespace config {
     ENCRYPTION_MODE_NEVER,  // lan_encryption_mode
     ENCRYPTION_MODE_OPPORTUNISTIC,  // wan_encryption_mode
     0,  // packetsize
+    0,  // warpu_pacing
+    {},  // warpu_peer
     true,  // dscp_tagging
   };
 
@@ -1926,6 +1928,8 @@ namespace config {
 
     int_between_f(vars, "lan_encryption_mode", stream.lan_encryption_mode, {0, 2});
     int_between_f(vars, "wan_encryption_mode", stream.wan_encryption_mode, {0, 2});
+    int_between_f(vars, "warpu_pacing", stream.warpu_pacing, {0, 2});
+    string_f(vars, "warpu_peer", stream.warpu_peer);
     int_between_f(vars, "packetsize", stream.packetsize, {0, PACKETSIZE_MAX});
     bool_f(vars, "dscp_tagging", stream.dscp_tagging);
 

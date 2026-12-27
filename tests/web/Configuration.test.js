@@ -281,6 +281,21 @@ describe('configuration accessibility', () => {
 })
 
 describe('network configuration', () => {
+  it('keeps pacing opt-in and binds the receiver only when enabled', async () => {
+    const config = structuredClone(configTabs.find(tab => 'warpu_pacing' in tab.options).options)
+    const wrapper = mount(Network, { props: { platform: 'windows', config }, global: globalOptions })
+    expect(config.warpu_pacing).toBe(0)
+    expect(wrapper.find('#warpu_peer').exists()).toBe(false)
+    for (const id of [1, 2]) {
+      await wrapper.get('#warpu_pacing').setValue(String(id))
+      expect(config.warpu_pacing).toBe(id)
+      await wrapper.get('#warpu_peer').setValue(' 192.168.1.25 ')
+      expect(config.warpu_peer).toBe('192.168.1.25')
+    }
+    await wrapper.get('#warpu_pacing').setValue('0')
+    expect(wrapper.find('#warpu_peer').exists()).toBe(false)
+  })
+
   it('uses the default Moonlight port when the configured port is absent', () => {
     const wrapper = mount(Network, {
       props: {

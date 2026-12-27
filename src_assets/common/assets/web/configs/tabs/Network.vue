@@ -177,6 +177,20 @@ const effectivePort = computed(() => Number(config.value?.port ?? defaultMoonlig
       <div class="form-text">{{ $t('config.ping_timeout_desc') }}</div>
     </div>
 
+    <fieldset class="border rounded p-3 mb-3">
+      <label for="warpu_pacing" class="form-label">{{ $t('config.warpu_pacing') }}</label>
+      <select class="form-select" id="warpu_pacing" v-model.number="config.warpu_pacing">
+        <option :value="0">{{ $t('config.warpu_off') }}</option>
+        <option :value="1">Wii U · 854×480 / 1280×720 / 1920×1080</option>
+        <option :value="2">MacBook 12 · 1280×720 / 1440×900 / 1680×1050 / 1920×1200</option>
+      </select>
+      <template v-if="Number(config.warpu_pacing) > 0">
+        <label for="warpu_peer" class="form-label mt-3">{{ $t('config.warpu_peer') }}</label>
+        <input id="warpu_peer" class="form-control" v-model.trim="config.warpu_peer" placeholder="192.168.1.25" aria-describedby="warpu_hint" />
+        <div class="form-text" id="warpu_hint">{{ $t('config.warpu_hint') }}</div>
+      </template>
+    </fieldset>
+
     <!-- Packet Size Limit -->
     <div class="mb-3">
       <label for="packetsize" class="form-label">{{ $t('config.packetsize') }}</label>

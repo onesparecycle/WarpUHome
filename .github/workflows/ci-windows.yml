@@ -5,6 +5,10 @@ permissions: {}
 on:
   workflow_call:
     inputs:
+      warpu_baseline:
+        description: Optional pinned baseline SHA for two unsigned x64 lab builds
+        type: string
+        default: ''
       # Azure Artifact Signing account name
       azure_signing_account:
         required: false
@@ -53,21 +57,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows-AMD64
-            os: windows-2022
-            arch: x86_64
-            msystem: ucrt64
-            toolchain: ucrt-x86_64
-          - name: Windows-ARM64
-            os: windows-11-arm
-            arch: aarch64
-            msystem: clangarm64
-            toolchain: clang-aarch64
+        include: >-
+          ${{ fromJSON(inputs.warpu_baseline != '' &&
+          '[{"name":"WarpUHome-x64","os":"windows-2022","arch":"x86_64","msystem":"ucrt64","toolchain":"ucrt-x86_64"},{"name":"Upstream-x64","os":"windows-2022","arch":"x86_64","msystem":"ucrt64","toolchain":"ucrt-x86_64"}]' ||
+          '[{"name":"Windows-AMD64","os":"windows-2022","arch":"x86_64","msystem":"ucrt64","toolchain":"ucrt-x86_64"},{"name":"Windows-ARM64","os":"windows-11-arm","arch":"aarch64","msystem":"clangarm64","toolchain":"clang-aarch64"}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ matrix.name == 'Upstream-x64' && inputs.warpu_baseline || github.sha }}
           submodules: recursive
 
       - name: Setup Dependencies Windows
@@ -203,7 +201,7 @@ jobs:
           MATRIX_MSYSTEM: ${{ matrix.msystem }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
           BUILD_VERSION: ${{ inputs.release_version }}
-          COMMIT: ${{ inputs.release_commit }}
+          COMMIT: ${{ matrix.name == 'Upstream-x64' && inputs.warpu_baseline || inputs.release_commit }}
         run: |
           # setup NodeJS PATH
           NODEJS_PATH=$(cygpath "$NODEJS_PATH")
@@ -418,7 +416,13 @@ jobs:
             build/tests/test_results.xml
           if-no-files-found: error
 
+      - name: Record portable build provenance
+        if: inputs.warpu_baseline != ''
+        run: |
+          git rev-parse HEAD > artifacts/commit.txt
+          (cd artifacts && sha256sum *.zip > SHA256SUMS)
       - name: Package Windows Debug Info
+        if: inputs.warpu_baseline == ''
         shell: pwsh
         working-directory: build
         run: |
@@ -435,6 +439,7 @@ jobs:
       # Only build-* artifacts are published to users. Keep the native
       # MSIs separate from the portable builds and debug symbols.
       - name: Upload MSI for the unified installer
+        if: inputs.warpu_baseline == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: msi-${{ matrix.name }}
@@ -449,6 +454,7 @@ jobs:
           if-no-files-found: error
 
   windows_installer:
+    if: inputs.warpu_baseline == ''
     name: Windows installer
     needs: build_windows
     permissions:

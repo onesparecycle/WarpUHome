@@ -84,6 +84,8 @@
       "lan_encryption_mode": 0,
       "wan_encryption_mode": 1,
       "ping_timeout": 10000,
+      "warpu_pacing": 0,
+      "warpu_peer": "",
       "packetsize": 0,
       "dscp_tagging": "enabled"
     }

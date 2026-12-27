@@ -452,6 +452,7 @@ namespace safe {
      * @return True when a value is available to inspect.
      */
     bool peek() {
+      std::lock_guard lg {_lock};
       return _continue && !_queue.empty();
     }
 
