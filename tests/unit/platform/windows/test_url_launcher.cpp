@@ -32,6 +32,7 @@
  * @brief The manual setup list may be empty on offline Windows runners.
  */
 TEST(WindowsSetupTest, ReturnsUniqueNumericIpv4Candidates) {
+  EXPECT_FALSE(platf::is_home_host());
   const auto candidates = platf::streaming_ipv4_candidates();
   std::string previous;
   for (const auto &candidate : candidates) {

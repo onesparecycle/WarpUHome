@@ -1,0 +1,129 @@
+/**
+ * @file src/platform/windows/home.h
+ * @brief Local Windows setup channel for the WarpU Home child process.
+ */
+#pragma once
+
+// standard includes
+#include <cstdio>
+#include <string>
+#include <thread>
+
+// local includes
+#include "misc.h"
+#include "src/config.h"
+#include "src/entry_handler.h"
+#include "src/network.h"
+#include "src/nvhttp.h"
+#include "src/platform/common.h"
+
+namespace warpu::home {
+  /**
+   * @brief Accept only inherited pipes. Keep protocol output separate from logs.
+   * @return Private non-inheritable reply handle or null on failure.
+   */
+  inline HANDLE connect_parent() {
+    auto input = GetStdHandle(STD_INPUT_HANDLE);
+    auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE reply = nullptr;
+    if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE || !SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) || !DuplicateHandle(GetCurrentProcess(), output, GetCurrentProcess(), &reply, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+      return nullptr;
+    }
+    if (!std::freopen("NUL", "w", stdout)) {
+      CloseHandle(reply);
+      return nullptr;
+    }
+    return reply;
+  }
+
+  /**
+   * @brief Validate the fixed pairing command before invoking Sunshine's normal handshake.
+   * @param command Local request. Never logged or echoed.
+   * @return True only for a well-formed approval request.
+   */
+  inline bool valid_approval(const nlohmann::json &command) {
+    return command.is_object() && command.size() == 3 && command.contains("id") && command.at("id").is_string() &&
+           command.contains("pin") && command.at("pin").is_string() && command.contains("name") && command.at("name").is_string() &&
+           nvhttp::is_valid_pairing_id(command.at("id").get<std::string>()) &&
+           nvhttp::is_valid_pairing_pin(command.at("pin").get<std::string>()) &&
+           nvhttp::is_valid_pairing_name(command.at("name").get<std::string>());
+  }
+
+  /**
+   * @brief Produce the non-secret portion of the pairing state.
+   * @return Local client names, pending requests and LAN addresses.
+   */
+  inline nlohmann::json snapshot() {
+    nlohmann::json state;
+    state["pc"] = config::nvhttp.sunshine_name;
+    state["ips"] = nlohmann::json::array();
+    state["paired"] = nlohmann::json::array();
+    state["requests"] = nlohmann::json::array();
+    for (const auto &address : platf::streaming_ipv4_candidates()) {
+      if (net::from_address(address) == net::LAN) {
+        state["ips"].push_back(address);
+      }
+    }
+    for (const auto &device : nvhttp::get_all_clients()) {
+      if (device.value("enabled", false)) {
+        state["paired"].push_back(device.at("name"));
+      }
+    }
+    for (const auto &pairing : nvhttp::get_pending_pairings()) {
+      state["requests"].push_back({{"id", pairing.id}, {"address", pairing.address}, {"name", pairing.name}});
+    }
+    return state;
+  }
+
+  /**
+   * @brief Service bounded local requests until the owner exits or Sunshine stops.
+   * @param stop Shutdown signal.
+   * @param reply Private pipe owned by this thread.
+   * @param doctor Startup probe results captured before streaming begins.
+   */
+  inline void serve(std::stop_token stop, HANDLE reply, nlohmann::json doctor) {
+    const auto input = GetStdHandle(STD_INPUT_HANDLE);
+    std::string line;
+    while (!stop.stop_requested()) {
+      DWORD available = 0;
+      if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) {
+        break;
+      }
+      if (!available) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        continue;
+      }
+      char ch = 0;
+      DWORD count = 0;
+      if (!ReadFile(input, &ch, 1, &count, nullptr) || !count || line.size() >= 2048) {
+        break;
+      }
+      if (ch != '\n') {
+        line.push_back(ch);
+        continue;
+      }
+      const auto request = nlohmann::json::parse(line, nullptr, false);
+      line.clear();
+      if (request == "quit") {
+        break;
+      }
+      nlohmann::json result;
+      if (request == "status") {
+        result = snapshot();
+        result["doctor"] = doctor;
+      } else if (valid_approval(request)) {
+        result["approved"] = nvhttp::pin(request.at("id").get<std::string>(), request.at("pin").get<std::string>(), request.at("name").get<std::string>());
+      } else {
+        result["approved"] = false;
+      }
+      const auto data = result.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace) + "\n";
+      if (!WriteFile(reply, data.data(), static_cast<DWORD>(data.size()), &count, nullptr) || count != data.size()) {
+        break;
+      }
+    }
+    CloseHandle(reply);
+    if (!stop.stop_requested()) {
+      lifetime::exit_sunshine(0, true);
+    }
+  }
+}  // namespace warpu::home

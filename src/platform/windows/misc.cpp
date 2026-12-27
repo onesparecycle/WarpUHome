@@ -166,7 +166,20 @@ namespace platf {
   decltype(WlanEnumInterfaces) *fn_WlanEnumInterfaces = nullptr;  ///< Fn wlan enum interfaces.
   decltype(WlanSetInterface) *fn_WlanSetInterface = nullptr;  ///< Fn wlan set interface.
 
+  bool is_home_host() {
+    std::array<WCHAR, 32768> path {};
+    const auto length = GetModuleFileNameW(nullptr, path.data(), path.size());
+    return length && length < path.size() && boost::iequals(std::filesystem::path {path.data()}.filename().wstring(), L"WarpUHost.exe");
+  }
+
   std::filesystem::path appdata() {
+    if (is_home_host()) {
+      std::array<WCHAR, 32768> local {};
+      const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local.data(), local.size());
+      if (length && length < local.size()) {
+        return std::filesystem::path {local.data()} / L"WarpU Home" / L"config";
+      }
+    }
     std::array<WCHAR, MAX_PATH> sunshine_path;
     GetModuleFileNameW(nullptr, sunshine_path.data(), sunshine_path.size());
     return std::filesystem::path {sunshine_path.data()}.remove_filename() / L"config"sv;

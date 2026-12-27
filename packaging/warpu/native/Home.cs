@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Windows desktop owner of one private WarpUHost process. No network listener.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using Map = System.Collections.Generic.Dictionary<string, object>;
+
+internal sealed class Home : Form {
+    static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string Host = Path.Combine(Root, "WarpUHost.exe");
+    static readonly string Driver = Path.Combine(Root, "ViGEmBus.exe");
+    const string DriverHash = "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A";
+    const string Rule = "WarpU Home - Private LAN";
+    readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    readonly Timer timer = new Timer { Interval = 1200 };
+    readonly Label heading = TextLine(670, 40, 17);
+    readonly Label detail = TextLine(670, 60, 10);
+    readonly Label result = TextLine(665, 58, 10);
+    readonly Panel doctor = new Panel();
+    readonly Panel pair = new Panel();
+    readonly ComboBox pending = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly TextBox nameBox = new TextBox { Text = "Wii U", MaxLength = 32 };
+    readonly TextBox pin = new TextBox { MaxLength = 4, UseSystemPasswordChar = true };
+    readonly Button send = ActionButton("Pair device");
+    readonly Button skip = ActionButton("Continue without extras");
+    readonly Button check = ActionButton("Check again");
+    readonly Button showDoctor = ActionButton("Doctor");
+    readonly Label paired = TextLine(655, 58, 10);
+    readonly Label[] rows = new Label[6];
+    readonly Button[] fixes = new Button[6];
+    Process host;
+    string[] ids = new string[0];
+    bool busy, stopping, started, repairing;
+    bool[] ok;
+    bool firewall, privateNetwork;
+
+    static Label TextLine(int w, int h, float size) {
+        return new Label { Size = new Size(w,h), Font = new Font("Segoe UI",size),
+            ForeColor = Color.FromArgb(22,48,70), UseMnemonic = false, AutoEllipsis = true };
+    }
+    static Button ActionButton(string caption) {
+        return new Button { Text=caption, BackColor=Color.FromArgb(9,100,93),
+            ForeColor=Color.White, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand };
+    }
+    static void Add(Control parent, Control c, int x, int y, int width, int height) {
+        c.SetBounds(x,y,width,height);
+        parent.Controls.Add(c);
+    }
+    Home() {
+        Text = "WarpU Home";
+        Font = new Font("Segoe UI",10);
+        BackColor = Color.White;
+        ClientSize = new Size(720,580);
+        AutoScaleDimensions = new SizeF(96,96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        var banner = TextLine(720,64,16);
+        banner.Text = "    WarpU Home";
+        banner.TextAlign = ContentAlignment.MiddleLeft;
+        banner.BackColor = Color.FromArgb(16,41,68);
+        banner.ForeColor = Color.White;
+        Controls.Add(banner);
+        Add(this,showDoctor,570,13,120,38);
+        showDoctor.BringToFront();
+        showDoctor.Visible = false;
+        Add(this,heading,28,78,670,40);
+        Add(this,detail,30,121,660,56);
+        Add(this,doctor,28,180,665,320);
+        Add(this,pair,28,180,665,320);
+        Add(this,result,30,506,660,65);
+        heading.Text="Checking this PC…";
+        detail.Text="Doctor is testing capture, H.264, audio and input. The first GPU probe can take a moment.";
+        pair.Visible=false;
+        for (int i=0;i<6;i++) {
+            int n=i;
+            rows[i]=TextLine(450,31,11);
+            Add(doctor,rows[i],0,i*43+4,448,33);
+            fixes[i]=ActionButton(new[]{"Display settings","Graphics settings","Sound settings","Install gamepad driver","Network settings","Repair firewall"}[i]);
+            Add(doctor,fixes[i],455,i*43,202,36);
+            fixes[i].Visible=false;
+            fixes[i].Click += delegate { Repair(n); };
+        }
+        Add(doctor,check,0,270,156,40);
+        Add(doctor,skip,375,270,282,40);
+        check.Visible=skip.Visible=false;
+        check.Click += async delegate { await Restart(); };
+        skip.Click += delegate { ShowPair(); };
+        showDoctor.Click += delegate { ShowChecks(); };
+        Add(pair,new Label {Text="Request from your device"},0,0,645,24);
+        Add(pair,pending,0,26,650,34);
+        Add(pair,new Label {Text="Device name"},0,70,260,23);
+        Add(pair,nameBox,0,96,260,34);
+        Add(pair,new Label {Text="4-digit PIN"},280,70,145,23);
+        Add(pair,pin,280,96,145,34);
+        Add(pair,send,450,90,200,40);
+        Add(pair,new Label {Text="Only approve your own device. It can view and control this PC."},0,141,655,32);
+        Add(pair,paired,0,181,650,52);
+        var hint=TextLine(655,66,10);
+        hint.Text="On the client, open Desktop. Start with H.264 at 60 FPS.\nWii U GamePad   854 × 480   •   3.5 Mbps          MacBook 12   1280 × 720   •   7 Mbps";
+        Add(pair,hint,0,245,655,66);
+        pending.SelectedIndexChanged += delegate { pin.Clear(); ValidatePin(); };
+        pin.TextChanged += delegate { ValidatePin(); };
+        nameBox.TextChanged += delegate { ValidatePin(); };
+        send.Click += async delegate { await Approve(); };
+        send.Enabled=false;
+        timer.Tick += async delegate { await Poll(); };
+        Shown += async delegate { await StartHost(); };
+        FormClosing += ClosingHome;
+    }
+
+    static string Safe(object value) {
+        string text = Convert.ToString(value);
+        return new string(text.Where(c => !Char.IsControl(c) &&
+            Char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).Take(64).ToArray());
+    }
+    static bool ValidPin(string s) {
+        return s.Length==4 && s.All(c => c>='0' && c<='9');
+    }
+    void ValidatePin() {
+        send.Enabled=!busy && !repairing && pending.SelectedIndex>=0 && pending.SelectedIndex<ids.Length && ValidPin(pin.Text) && nameBox.Text.Trim().Length>0;
+    }
+    static object[] Items(Map state,string key) { return (object[])state[key]; }
+    static bool[] Checks(Map probe,bool lan,bool rules) {
+        string backend=(string)probe["encoder"];
+        return new[]{(bool)probe["display"],new[]{"nvenc","quicksync","amdvce"}.Contains(backend),
+            (bool)probe["audio"],(bool)probe["controller"],lan,rules};
+    }
+    void ShowChecks() {
+        pair.Visible=false; doctor.Visible=true; showDoctor.Visible=false;
+        check.Visible=true; AcceptButton=null;
+        if(ok==null) return;
+        skip.Visible=ok[0] && (string)rows[1].Tag!="";
+        heading.Text=ok.All(x=>x)?"Doctor · Ready to stream":"Doctor · Check this PC";
+        detail.Text="Use the action beside a warning, then check again. A new check restarts the host and stops ongoing streams.";
+        result.Text=skip.Visible?"You can pair now if you do not need the missing features.":"An active display and a working H.264 encoder are required.";
+    }
+    void ShowPair() {
+        doctor.Visible=false; pair.Visible=true; showDoctor.Visible=true;
+        heading.Text="Open WarpU or Moonlight on your device";
+        detail.Text=(string)pair.Tag;
+        result.Text="Select this PC on your device. Enter the PIN shown there.";
+        AcceptButton=send;
+    }
+
+    // Only the two protocol-specific private-subnet rules belonging to this executable are managed.
+    static dynamic Policy() { return Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)); }
+    static string RuleName(int protocol) { return Rule + (protocol==6?" TCP":" UDP"); }
+    static bool RulesPresent(dynamic policy) {
+        foreach(int protocol in new[]{6,17}) {
+            dynamic rule=policy.Rules.Item(RuleName(protocol));
+            if (!(bool)rule.Enabled || (int)rule.Direction!=1 || (int)rule.Action!=1 || (int)rule.Profiles!=2 ||
+                (int)rule.Protocol!=protocol || !String.Equals((string)rule.ApplicationName,Host,StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals((string)rule.RemoteAddresses,"LocalSubnet",StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+    static int ConfigureFirewall(bool remove) {
+        if(!String.Equals(Root.TrimEnd('\\'),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WarpU Home"),StringComparison.OrdinalIgnoreCase)) return 3;
+        dynamic policy=Policy();
+        foreach(int protocol in new[]{6,17}) {
+            string key=RuleName(protocol);
+            try { policy.Rules.Remove(key); } catch(COMException) {}
+            if(remove) continue;
+            dynamic rule=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule",true));
+            rule.Name=key; rule.ApplicationName=Host; rule.Protocol=protocol;
+            rule.Direction=1; rule.Action=1; rule.Profiles=2; rule.RemoteAddresses="LocalSubnet"; rule.Enabled=true;
+            policy.Rules.Add(rule);
+        }
+        return remove || RulesPresent(policy) ? 0 : 1;
+    }
+    static bool DriverValid() {
+        using(var hash=SHA256.Create())
+        using(var stream=File.OpenRead(Driver))
+            return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","")==DriverHash;
+    }
+    async void Repair(int index) {
+        if(repairing || stopping) return;
+        try {
+            if(index!=3 && index!=5) {
+                Process.Start(new[]{"ms-settings:display","ms-settings:display-advancedgraphics","ms-settings:sound","","ms-settings:network-status"}[index]);
+                result.Text="Check Windows settings, then return here and choose Check again.";
+                return;
+            }
+            if(index==3 && !DriverValid()) throw new InvalidDataException("Driver verification failed. Reinstall WarpU Home.");
+            if(MessageBox.Show(index==3 ?
+                "Open the archived ViGEmBus 1.22 installer? It installs a system driver. You can skip it for video-only use." :
+                "Restore WarpU Home firewall rules for local devices on private networks only?",
+                Text, MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+            repairing=true; doctor.Enabled=false; timer.Stop();
+            using(var p=Process.Start(new ProcessStartInfo(index==3?Driver:Application.ExecutablePath,index==3?"":"--firewall") { UseShellExecute=true,Verb="runas" })) {
+                await Task.Run(()=>p.WaitForExit());
+                if(p.ExitCode!=0 && p.ExitCode!=3010) throw new Exception("Repair was cancelled or failed. Check again if needed.");
+            }
+            if(!stopping) {
+                result.Text="Repair finished. Check again to restart the host and verify.";
+                if(index==5) { ReadNetwork(); ok[5]=firewall; DrawRows(); ShowChecks(); }
+            }
+        } catch(Exception e) { result.Text=e.Message; }
+        finally { repairing=false; doctor.Enabled=true; if(!stopping && started) timer.Start(); }
+    }
+    void ReadNetwork() {
+        privateNetwork=firewall=false;
+        try {
+            dynamic policy=Policy();
+            privateNetwork=((int)policy.CurrentProfileTypes & 2)!=0;
+            firewall=RulesPresent(policy);
+        } catch { /* Missing rules and unreadable policy must never be shown as passing. */ }
+    }
+    void DrawRows() {
+        string backend=(string)rows[1].Tag;
+        string[] labels={"Active Windows display", "Hardware H.264   " + (backend==""?"Unavailable":backend),
+            "Active audio output","Virtual gamepad backend","Private LAN address","Local firewall rules"};
+        for(int i=0;i<rows.Length;i++) {
+            rows[i].Text=(ok[i]?"OK     ":"Check    ")+labels[i];
+            rows[i].ForeColor=ok[i]?Color.DarkGreen:Color.SaddleBrown;
+            fixes[i].Visible=!ok[i];
+        }
+    }
+    void UpdateState(Map state) {
+        string[] ips=Items(state,"ips").Select(Safe).ToArray();
+        pair.Tag="Select "+Safe(state["pc"])+" on your home network.\r\n"+
+            (ips.Length==0?"No LAN IPv4 address found.":"Add manually if needed    "+String.Join("   /   ",ips));
+        if(!started) {
+            var probe=(Map)state["doctor"];
+            ReadNetwork();
+            ok=Checks(probe,ips.Length>0 && privateNetwork,firewall);
+            rows[1].Tag=probe["encoder"];
+            DrawRows();
+            if(ok.All(x=>x)) ShowPair(); else ShowChecks();
+            started=true;
+        }
+        if(pair.Visible) detail.Text=(string)pair.Tag;
+        var devices=Items(state,"paired").Select(Safe).ToArray();
+        paired.Text=devices.Length==0?"No paired devices yet.":"Paired    "+String.Join("   /   ",devices);
+        var requests=Items(state,"requests").Cast<Map>().ToArray();
+        var next=requests.Select(x=>(string)x["id"]).ToArray();
+        if(!ids.SequenceEqual(next) || pending.Items.Count==0) {
+            string previous=pending.SelectedIndex<0 || pending.SelectedIndex>=ids.Length?null:ids[pending.SelectedIndex];
+            pending.Items.Clear(); ids=next;
+            foreach(var r in requests) pending.Items.Add(Safe(r["address"])+"    "+Safe(r["name"]));
+            pending.SelectedIndex=ids.Length==1?0:Array.IndexOf(ids,previous);
+            if(pending.SelectedIndex<0) pending.Text=ids.Length>0?"Select a request":"Waiting for a device…";
+            if(ids.Length==0) { pending.Items.Add("Waiting for a device…"); pending.SelectedIndex=0; }
+            pending.Enabled=ids.Length>0;
+            if(pair.Visible && ids.Length==1) pin.Focus();
+        }
+    }
+
+    async Task<Map> Exchange(object request) {
+        var current=host;
+        if(current==null || current.HasExited) throw new IOException("Host stopped. Check for another Sunshine instance.");
+        string wire=String.Concat(json.Serialize(request).Select(c=>c<128?c.ToString():"\\u"+((int)c).ToString("x4")));
+        current.StandardInput.WriteLine(wire);
+        var read=current.StandardOutput.ReadLineAsync();
+        if(await Task.WhenAny(read,Task.Delay(60000))!=read) throw new IOException("Host did not respond. Check the graphics driver.");
+        var response=await read;
+        if(response==null) throw new IOException("Host stopped. Check for another Sunshine instance and inspect sunshine.log.");
+        return (Map)json.DeserializeObject(response);
+    }
+    void Failure(Exception e) {
+        timer.Stop(); started=false; ok=null; pair.Visible=false; showDoctor.Visible=false;
+        doctor.Visible=true; check.Visible=true; skip.Visible=false;
+        foreach(var c in rows) c.Text="";
+        foreach(var c in fixes) c.Visible=false;
+        heading.Text="Doctor · Host unavailable";
+        detail.Text=e.Message;
+        result.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WarpU Home","config","sunshine.log");
+    }
+    async Task StartHost() {
+        try {
+            if(Process.GetProcessesByName("sunshine").Length>0 || Process.GetProcessesByName("WarpUHost").Length>0)
+                throw new IOException("Another streaming host is running. Close it and click Check again.");
+            host=Process.Start(new ProcessStartInfo(Host) { WorkingDirectory=Root,UseShellExecute=false,
+                CreateNoWindow=true, RedirectStandardInput=true,RedirectStandardOutput=true });
+            await Poll();
+            if(started && !stopping) timer.Start();
+        } catch(Exception e) { Failure(e); }
+    }
+    async Task Poll() {
+        if(busy || stopping || repairing) return;
+        busy=true;
+        try {
+            var state=await Exchange("status");
+            if(!stopping) UpdateState(state);
+        } catch(Exception e) { if(!stopping) Failure(e); }
+        finally { busy=false; ValidatePin(); }
+    }
+    async Task Approve() {
+        if(busy || !send.Enabled || pending.SelectedIndex<0 || pending.SelectedIndex>=ids.Length) return;
+        busy=true; send.Enabled=false; pending.Enabled=false;
+        var request=new { id=ids[pending.SelectedIndex], pin=pin.Text, name=nameBox.Text.Trim() };
+        pin.Clear(); result.Text="Waiting for your device to finish pairing…";
+        try {
+            var response=await Exchange(request);
+            if(!stopping) result.Text=(bool)response["approved"]?"Paired. Open Desktop on your device.":"Pairing failed. Request a fresh PIN on the client.";
+        } catch(Exception e) { if(!stopping) Failure(e); }
+        finally { busy=false; pending.Enabled=true; ValidatePin(); }
+    }
+    async Task StopHost() {
+        timer.Stop();
+        var old=host;
+        if(old==null) return;
+        try {
+            if(!old.HasExited) {
+                try { old.StandardInput.Close(); } catch(IOException) {}
+                await Task.Run(()=>old.WaitForExit(12000));
+                if(!old.HasExited) throw new IOException("Host is still closing. Wait a moment and try again.");
+            }
+        } finally { old.Dispose(); host=null; }
+    }
+    async Task Restart() {
+        if(stopping || busy || repairing) return;
+        stopping=true; check.Enabled=false; started=false; skip.Visible=false;
+        heading.Text="Checking this PC…"; detail.Text="Restarting the local host.";
+        try {
+            await StopHost(); stopping=false; await StartHost();
+        } catch(Exception e) { Failure(e); }
+        finally { stopping=false; check.Enabled=true; }
+    }
+    async void ClosingHome(object sender,FormClosingEventArgs e) {
+        if(e.CloseReason==CloseReason.WindowsShutDown) return;
+        e.Cancel=true;
+        if(stopping || repairing) return;
+        if(started && MessageBox.Show("Closing WarpU Home stops streaming. Minimize to keep playing. Exit?",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
+        stopping=true;
+        try { await StopHost(); }
+        catch(Exception ex) { stopping=false; Failure(ex); return; }
+        FormClosing-=ClosingHome;
+        BeginInvoke(new Action(Close));
+    }
+
+    static int CheckLogic() {
+        var probe=new Map { {"display",true},{"audio",true},{"controller",true},{"encoder","nvenc"} };
+        if(!Checks(probe,true,true).All(x=>x) || Checks(probe,false,true)[4] || Checks(probe,true,false)[5]) return 10;
+        probe["encoder"]="software"; probe["controller"]=false;
+        if(Checks(probe,true,true)[1] || Checks(probe,true,true)[3]) return 11;
+        if(!ValidPin("0021") || ValidPin("123") || ValidPin("12a4")) return 12;
+        using(var form=new Home()) {
+            var info=(Map)form.json.DeserializeObject("{\"pc\":\"Lab\",\"ips\":[],\"paired\":[],\"requests\":[]}");
+            form.started=true;
+            form.UpdateState(info); form.ValidatePin();
+            if(form.send.Enabled) return 13;
+            info["requests"]=new object[]{new Map{{"id","first"},{"address","192.168.1.1"},{"name","Remote"}}};
+            form.UpdateState(info); form.pin.Text="0123";
+            if(!form.send.Enabled) return 14;
+            info["requests"]=new object[0]; form.UpdateState(info);
+            if(form.pin.Text!="") return 15;
+        }
+        return 0;
+    }
+
+    [STAThread]
+    static int Main(string[] args) {
+        try {
+            if(args.Length==1 && args[0]=="--firewall") return ConfigureFirewall(false);
+            if(args.Length==1 && args[0]=="--remove-firewall") return ConfigureFirewall(true);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length==1 && args[0]=="--test") return CheckLogic();
+            if(args.Length!=0) return 4;
+            Application.Run(new Home());
+            return 0;
+        } catch(Exception e) {
+            if(args.Length==0) MessageBox.Show(e.Message,"WarpU Home");
+            return 1;
+        }
+    }
+}

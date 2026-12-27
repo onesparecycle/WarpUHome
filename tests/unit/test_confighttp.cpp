@@ -2699,3 +2699,22 @@ TEST_F(ConfigHttpTest, SaveAppOmitsNullOptionalFieldsAndPreservesConfiguredValue
     EXPECT_FALSE(app.at("prep-cmd").at(0).contains("elevated"));
   }
 }
+
+#ifdef _WIN32
+  #include <src/platform/windows/home.h>
+
+/**
+ * @brief Only allow an explicit request ID, a four-digit PIN and a client name on the local channel.
+ */
+TEST(WindowsSetupTest, RejectsInvalidApprovalCommands) {
+  nlohmann::json command = {{"id", "0123456789abcdef0123456789abcdef"}, {"pin", "0123"}, {"name", "Wii U"}};
+  EXPECT_TRUE(warpu::home::valid_approval(command));
+  command["pin"] = 123;
+  EXPECT_FALSE(warpu::home::valid_approval(command));
+  command["pin"] = "0000";
+  command["program"] = "test";
+  EXPECT_FALSE(warpu::home::valid_approval(command));
+  EXPECT_FALSE(warpu::home::valid_approval(nlohmann::json::parse("[", nullptr, false)));
+}
+
+#endif

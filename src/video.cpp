@@ -3694,6 +3694,11 @@ namespace video {
     return encoder && !(encoder->flags & ALWAYS_REPROBE);
   }
 
+  std::string startup_h264_backend() {
+    const auto *selected = encoder_probe_state().encoders_by_format[format_h264];
+    return selected ? std::string {selected->name} : std::string {};
+  }
+
   int probe_encoders() {
     if (!allow_encoder_probing(display_device::enumerate_devices())) {
       // Error already logged

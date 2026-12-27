@@ -17,6 +17,12 @@
 
 namespace platf {
   /**
+   * @brief Identify the dedicated native host executable independently of command line arguments.
+   * @return True only for WarpUHost.exe.
+   */
+  bool is_home_host();
+
+  /**
    * @brief Enumerate preferred IPv4 addresses of active Ethernet and Wi-Fi adapters.
    * @return Candidate addresses for manual client setup, possibly empty.
    */

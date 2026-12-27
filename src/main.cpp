@@ -46,6 +46,9 @@
 #include "updates.h"
 #include "upnp.h"
 #include "video.h"
+#ifdef _WIN32
+  #include "platform/windows/home.h"
+#endif
 
 using namespace std::literals;
 
@@ -237,6 +240,11 @@ int main(int argc, char *argv[]) {
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 
   setlocale(LC_ALL, "C");
+  const bool home_host = platf::is_home_host();
+  const auto reply = home_host ? warpu::home::connect_parent() : nullptr;
+  if (home_host && (!reply || argc != 1)) {
+    return 2;
+  }
 #endif
 
 #pragma GCC diagnostic push
@@ -252,6 +260,13 @@ int main(int argc, char *argv[]) {
     return 0;
   }
 
+#ifdef _WIN32
+  if (home_host) {
+    config::sunshine.system_tray = false;
+    config::sunshine.updates.interval = 0;
+    config::sunshine.flags.reset(config::flag::PIN_STDIN);
+  }
+#endif
   auto log_deinit_guard = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
   if (!log_deinit_guard) {
     BOOST_LOG(error) << "Logging failed to initialize"sv;
@@ -459,7 +474,8 @@ int main(int argc, char *argv[]) {
   reed_solomon_init();
   auto input_deinit_guard = input::init();
 
-  if (config::input.controller && input::probe_gamepads()) {
+  const bool gamepad_ready = config::input.controller && !input::probe_gamepads();
+  if (config::input.controller && !gamepad_ready) {
     BOOST_LOG(warning) << "No gamepad input is available"sv;
   }
 
@@ -493,8 +509,23 @@ int main(int argc, char *argv[]) {
     return lifetime::desired_exit_code;
   }
 
+  std::jthread configThread;
+#ifdef _WIN32
+  if (home_host) {
+    auto sinks = platf::audio_sinks();
+    nlohmann::json doctor = {
+      {"encoder", video::startup_h264_backend()},
+      {"display", GetSystemMetrics(SM_CMONITORS) > 0},
+      {"audio", sinks && !sinks->empty()},
+      {"controller", gamepad_ready},
+    };
+    configThread = std::jthread {warpu::home::serve, reply, std::move(doctor)};
+  } else
+#endif
+  {
+    configThread = std::jthread {confighttp::start};
+  }
   std::jthread httpThread {nvhttp::start};
-  std::jthread configThread {confighttp::start};
   std::jthread rtspThread {rtsp_stream::start};
 
 #ifdef _WIN32
@@ -564,6 +595,7 @@ int main(int argc, char *argv[]) {
     update_worker.join();
   }
   httpThread.join();
+  configThread.request_stop();
   configThread.join();
   rtspThread.join();
 

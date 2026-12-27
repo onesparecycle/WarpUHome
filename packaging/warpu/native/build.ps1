@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-only
+param([switch]$TestOnly)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+$compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll Home.cs
+if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
+function Invoke-Checked([string]$File, [string]$Arguments) {
+  $task = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
+  if (!$task.WaitForExit(90000)) { $task.Kill(); throw "Timeout $File" }
+  if ($task.ExitCode) { throw "$File exited with $($task.ExitCode)" }
+}
+Invoke-Checked "$PWD\WarpUHome.exe" '--test'
+if ($TestOnly) { return }
+$payload = Join-Path $PWD 'payload'
+$base = Join-Path $env:GITHUB_WORKSPACE 'desktop'
+if (!(Test-Path "$base\sunshine.exe")) { throw 'Missing tested portable host' }
+Move-Item $base $payload
+Rename-Item "$payload\sunshine.exe" 'WarpUHost.exe'
+Remove-Item "$payload\Start-WarpU-Home.cmd"
+Copy-Item WarpUHome.exe $payload
+$driver = "$payload\ViGEmBus.exe"
+Invoke-WebRequest -Uri 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe' -OutFile $driver
+if ((Get-FileHash $driver).Hash -ne '89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a') { throw 'Unexpected ViGEmBus hash' }
+$signature = Get-AuthenticodeSignature $driver
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Nefarius Software Solutions') { throw 'Driver signature verification failed' }
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/nefarius/ViGEmBus/d986e1d93708ec9b11049542fa6027272cce716c/LICENSE' -OutFile "$payload\ViGEmBus-LICENSE.txt"
+if ((Get-FileHash "$payload\ViGEmBus-LICENSE.txt").Hash -ne '3959f6ca50466675190590dfd024585744b6456ae7d39a3222e6550d62882586') { throw 'Driver license mismatch' }
+$inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+if (!(Test-Path $inno)) {
+  choco install innosetup --version=6.4.3 --yes --no-progress
+  if ($LASTEXITCODE) { throw 'Missing Inno Setup' }
+}
+& $inno /Qp Setup.iss
+if ($LASTEXITCODE) { throw 'Packaging failed' }
+Invoke-Checked "$PWD\Output\WarpU-Home-Setup-x64.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log'
+$install = "$env:ProgramFiles\WarpU Home"
+try {
+  $rules = @(Get-NetFirewallRule -DisplayName 'WarpU Home - Private LAN *')
+  if ($rules.Count -ne 2) { throw 'Firewall rule count mismatch' }
+  foreach($rule in $rules) {
+    if ($rule.Profile -ne 'Private' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow') { throw 'Incorrect firewall scope' }
+    if (($rule | Get-NetFirewallApplicationFilter).Program -ne "$install\WarpUHost.exe") { throw 'Incorrect firewall program' }
+    if ((($rule | Get-NetFirewallAddressFilter).RemoteAddress -join ',') -ne 'LocalSubnet') { throw 'Wrong remote scope' }
+  }
+  $start = [Diagnostics.ProcessStartInfo]::new("$install\WarpUHost.exe")
+  $start.WorkingDirectory=$install
+  $start.UseShellExecute=$false
+  $start.CreateNoWindow=$true
+  $start.RedirectStandardInput=$true
+  $start.RedirectStandardOutput=$true
+  $p = [Diagnostics.Process]::Start($start)
+  try {
+    $p.StandardInput.WriteLine('"status"')
+    $reply=$p.StandardOutput.ReadLineAsync()
+    if (!$reply.Wait(90000) -or !$reply.Result) { throw 'No Doctor reply' }
+    $probe=$reply.Result | ConvertFrom-Json
+    if (!$probe.doctor -or $null -eq $probe.doctor.controller -or $null -eq $probe.doctor.audio) { throw 'Incomplete Doctor reply' }
+    Write-Host ($probe.doctor | ConvertTo-Json -Compress)
+    Start-Sleep 3
+    $sockets=@(Get-NetTCPConnection -State Listen -OwningProcess $p.Id -ErrorAction SilentlyContinue)
+    if ($p.HasExited -or 47989 -notin $sockets.LocalPort -or 47990 -in $sockets.LocalPort) { throw 'Expected GameStream only, without the web console' }
+    $p.StandardInput.WriteLine('{"id":"invalid","pin":"0000","name":"test"}')
+    $denied=$p.StandardOutput.ReadLineAsync()
+    if (!$denied.Wait(5000) -or ($denied.Result | ConvertFrom-Json).approved -ne $false) { throw 'Invalid pairing was not rejected' }
+  } finally {
+    $p.StandardInput.Close()
+    if (!$p.WaitForExit(20000)) { $p.Kill(); throw 'Host did not stop with the desktop owner' }
+  }
+} finally {
+  Invoke-Checked "$install\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+}
+if (Get-NetFirewallRule -DisplayName 'WarpU Home - Private LAN *' -ErrorAction SilentlyContinue) { throw 'Firewall cleanup failed' }
+Get-FileHash Output\*.exe | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content Output\SHA256SUMS -Encoding ascii

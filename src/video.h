@@ -880,6 +880,12 @@ namespace video {
   bool is_encoder_probe_cacheable(const encoder_t *encoder);
 
   /**
+   * @brief Report the selected H.264 backend immediately after probing, before starting sessions.
+   * @return Backend name or an empty string when unavailable.
+   */
+  std::string startup_h264_backend();
+
+  /**
    * @brief Probe encoders and select the preferred encoder.
    * This is called once at startup and each time a stream is launched to
    * ensure the best encoder is selected. Encoder availability can change
