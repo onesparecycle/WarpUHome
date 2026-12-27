@@ -16,6 +16,7 @@
 #include "src/network.h"
 #include "src/nvhttp.h"
 #include "src/platform/common.h"
+#include "src/rtsp.h"
 
 namespace warpu::home {
   /**
@@ -66,13 +67,35 @@ namespace warpu::home {
     }
     for (const auto &device : nvhttp::get_all_clients()) {
       if (device.value("enabled", false)) {
-        state["paired"].push_back(device.at("name"));
+        state["paired"].push_back({{"name", device.at("name")}, {"id", device.at("uuid")}});
       }
     }
     for (const auto &pairing : nvhttp::get_pending_pairings()) {
       state["requests"].push_back({{"id", pairing.id}, {"address", pairing.address}, {"name", pairing.name}});
     }
     return state;
+  }
+
+  /**
+   * @brief Revoke only the selected client and stop its active streams.
+   * @param command A single local forget request with an exact client ID.
+   * @return True when removal was persisted.
+   */
+  inline bool forget(const nlohmann::json &command) {
+    if (!command.is_object() || command.size() != 1 || !command.contains("forget") || !command.at("forget").is_string()) {
+      return false;
+    }
+    const auto id = command.at("forget").get<std::string>();
+    if (id.empty()) {
+      return false;
+    }
+    const auto cert = nvhttp::get_cert_by_uuid(id);
+    if (cert.empty()) {
+      return false;
+    }
+    const bool saved = nvhttp::unpair_client(id);
+    rtsp_stream::terminate_sessions_by_cert(cert);
+    return saved;
   }
 
   /**
@@ -111,6 +134,8 @@ namespace warpu::home {
       if (request == "status") {
         result = snapshot();
         result["doctor"] = doctor;
+      } else if (request.contains("forget")) {
+        result["removed"] = forget(request);
       } else if (valid_approval(request)) {
         result["approved"] = nvhttp::pin(request.at("id").get<std::string>(), request.at("pin").get<std::string>(), request.at("name").get<std::string>());
       } else {

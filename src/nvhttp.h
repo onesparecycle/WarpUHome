@@ -412,7 +412,7 @@ namespace nvhttp {
    * nvhttp::unpair_client("4D7BB2DD-5704-A405-B41C-891A022932E1");
    * @examples_end
    *
-   * @return True when the client entry was found and removed.
+   * @return True when the client entry was removed and the state was saved.
    */
   bool unpair_client(std::string_view uuid);
 

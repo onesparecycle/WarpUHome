@@ -24,6 +24,17 @@ if (!(Test-Path "$base\sunshine.exe")) { throw 'Missing tested portable host' }
 Move-Item $base $payload
 Rename-Item "$payload\sunshine.exe" 'WarpUHost.exe'
 Remove-Item "$payload\Start-WarpU-Home.cmd"
+# Only trim the native staging tree. Leave the portable comparison build intact.
+foreach ($item in @('assets/web','scripts','tools/sunshinesvc.exe','sunshinesvc.exe')) {
+  $old = Join-Path $payload $item
+  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+}
+if (Get-ChildItem $payload -Recurse -File | Where-Object { $_.Extension -in '.inf','.sys','.cat','.msi' -or $_.Name -match '(virtualhid|broker).*\.exe$' }) {
+  throw 'Unexpected driver or broker. Review distribution rights before packaging.'
+}
+Copy-Item notices "$payload/notices" -Recurse
+Copy-Item ../../../warpu/lan/LICENSE "$payload/notices/WarpU-LAN-MIT"
+Copy-Item ../../../package-lock.cmake "$payload/notices/package-lock.cmake"
 Copy-Item WarpUHome.exe $payload
 $driver = "$payload\ViGEmBus.exe"
 Invoke-WebRequest -Uri 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe' -OutFile $driver
@@ -38,8 +49,13 @@ if ((Get-FileHash $kit).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc8
 $compilerDir=Join-Path $env:RUNNER_TEMP 'inno'
 Invoke-Checked $kit ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $compilerDir + '"')
 $inno = Join-Path $compilerDir 'ISCC.exe'
+Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName | ForEach-Object {
+  [pscustomobject]@{Path=[IO.Path]::GetRelativePath($payload,$_.FullName);Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+} | Export-Csv COMPONENTS.csv -NoTypeInformation -Encoding utf8
+Copy-Item COMPONENTS.csv $payload
 & $inno /Qp Setup.iss
 if ($LASTEXITCODE) { throw 'Packaging failed' }
+Copy-Item COMPONENTS.csv Output/
 Invoke-Checked "$PWD\Output\WarpU-Home-Setup-x64.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log'
 $install = "$env:ProgramFiles\WarpU Home"
 try {
@@ -51,6 +67,9 @@ try {
     if ((($rule | Get-NetFirewallAddressFilter).RemoteAddress -join ',') -ne 'LocalSubnet') { throw 'Wrong remote scope' }
   }
   if (!$TestOnly) {
+  foreach ($item in (Import-Csv COMPONENTS.csv)) {
+    if ((Get-FileHash -LiteralPath (Join-Path $install $item.Path)).Hash -ne $item.SHA256) { throw "Installed file mismatch $($item.Path)" }
+  }
   $start = [Diagnostics.ProcessStartInfo]::new("$install\WarpUHost.exe")
   $start.WorkingDirectory=$install
   $start.UseShellExecute=$false
@@ -71,6 +90,9 @@ try {
     $p.StandardInput.WriteLine('{"id":"invalid","pin":"0000","name":"test"}')
     $denied=$p.StandardOutput.ReadLineAsync()
     if (!$denied.Wait(5000) -or ($denied.Result | ConvertFrom-Json).approved -ne $false) { throw 'Invalid pairing was not rejected' }
+    $p.StandardInput.WriteLine('{"forget":""}')
+    $invalid=$p.StandardOutput.ReadLineAsync()
+    if (!$invalid.Wait(5000) -or ($invalid.Result | ConvertFrom-Json).removed -ne $false) { throw 'Invalid removal was not rejected' }
   } finally {
     $p.StandardInput.Close()
     if (!$p.WaitForExit(20000)) { $p.Kill(); throw 'Host did not stop with the desktop owner' }

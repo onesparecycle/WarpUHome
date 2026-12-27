@@ -351,8 +351,9 @@ namespace nvhttp {
 
   /**
    * @brief Persist the current state to its backing store.
+   * @return True only after a successful write.
    */
-  void save_state() {
+  bool save_state() {
     pt::ptree root;
 
     if (fs::exists(config::nvhttp.file_state)) {
@@ -360,7 +361,7 @@ namespace nvhttp {
         pt::read_json(config::nvhttp.file_state, root);
       } catch (std::exception &e) {
         BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-        return;
+        return false;
       }
     }
 
@@ -385,8 +386,9 @@ namespace nvhttp {
       pt::write_json(config::nvhttp.file_state, root);
     } catch (std::exception &e) {
       BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
-      return;
+      return false;
     }
+    return true;
   }
 
   /**
@@ -1930,8 +1932,7 @@ namespace nvhttp {
     }
 
     rebuild_client_cert_chain();
-    save_state();
-    return removed;
+    return removed && save_state();
   }
 
   bool set_client_enabled(const std::string_view uuid, bool enabled) {

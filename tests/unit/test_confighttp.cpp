@@ -2709,6 +2709,10 @@ TEST_F(ConfigHttpTest, SaveAppOmitsNullOptionalFieldsAndPreservesConfiguredValue
 TEST(WindowsSetupTest, RejectsInvalidApprovalCommands) {
   nlohmann::json command = {{"id", "0123456789abcdef0123456789abcdef"}, {"pin", "0123"}, {"name", "Wii U"}};
   EXPECT_TRUE(warpu::home::valid_approval(command));
+  EXPECT_FALSE(warpu::home::forget(command));
+  EXPECT_FALSE(warpu::home::forget({{"forget", ""}}));
+  EXPECT_FALSE(warpu::home::forget({{"forget", 12}}));
+  EXPECT_FALSE(warpu::home::forget({{"forget", "not-a-client"}}));
   command["pin"] = 123;
   EXPECT_FALSE(warpu::home::valid_approval(command));
   command["pin"] = "0000";

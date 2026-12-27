@@ -127,6 +127,10 @@ TEST_F(ClientAuthorizationTest, MultipleClientsPersistAndUnpairIndependently) {
   ASSERT_TRUE(nvhttp::set_client_enabled(disabled_uuid, true));
   EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(disabled_credentials.x509));
   ASSERT_TRUE(nvhttp::unpair_client(enabled_uuid));
+  EXPECT_FALSE(nvhttp::unpair_client(enabled_uuid));
+  nvhttp::test_support::reset_client_state();
+  nvhttp::test_support::reload_client_state();
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(disabled_credentials.x509));
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(enabled_credentials.x509));
 
   nvhttp::erase_all_clients();

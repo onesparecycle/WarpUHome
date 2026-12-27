@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Home : Form {
@@ -28,13 +29,27 @@ internal sealed class Home : Form {
     readonly Panel doctor = new Panel();
     readonly Panel pair = new Panel();
     readonly ComboBox pending = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-    readonly TextBox nameBox = new TextBox { Text = "Wii U", MaxLength = 32 };
+    readonly ComboBox nameBox = new ComboBox { MaxLength = 32, DropDownStyle=ComboBoxStyle.DropDown };
     readonly TextBox pin = new TextBox { MaxLength = 4, UseSystemPasswordChar = true };
     readonly Button send = ActionButton("Pair device");
     readonly Button skip = ActionButton("Continue without extras");
     readonly Button check = ActionButton("Check again");
     readonly Button showDoctor = ActionButton("Doctor");
-    readonly Label paired = TextLine(655, 58, 10);
+    readonly ComboBox paired = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly Button forget = ActionButton("Remove access");
+    readonly Button hide = ActionButton("Hide to tray");
+    readonly CheckBox startup = new CheckBox { Text="Start in the tray when I sign in", AutoSize=true };
+    readonly Label hint = TextLine(655,62,10);
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    static readonly string RunCommand = "\"" + Application.ExecutablePath + "\" --background";
+    string[] pairedIds = new string[0];
+    bool trayReady;
+    bool asking;
+    bool minimizedTip;
+    DateTime nextNotice;
+    readonly bool background;
     readonly Label[] rows = new Label[6];
     readonly Button[] fixes = new Button[6];
     Process host;
@@ -55,11 +70,12 @@ internal sealed class Home : Form {
         c.SetBounds(x,y,width,height);
         parent.Controls.Add(c);
     }
-    Home() {
+    Home(bool startHidden=false) {
+        background=startHidden;
         Text = "WarpU Home";
         Font = new Font("Segoe UI",10);
         BackColor = Color.White;
-        ClientSize = new Size(720,580);
+        ClientSize = new Size(720,626);
         AutoScaleDimensions = new SizeF(96,96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
@@ -73,6 +89,14 @@ internal sealed class Home : Form {
         Controls.Add(banner);
         Add(this,showDoctor,570,13,120,38);
         showDoctor.BringToFront();
+        Add(this,hide,418,13,138,38);
+        hide.BringToFront();
+        hide.Click += delegate { ToTray(); };
+        Add(this,startup,30,581,378,28);
+        Add(this,new Label {Text="Windows   /   "+Safe(Environment.UserName), TextAlign=ContentAlignment.MiddleRight,AutoEllipsis=true,UseMnemonic=false},412,578,273,28);
+        try { startup.Checked=StartsAtLogin(); }
+        catch(Exception) { startup.Enabled=false; startup.Text="Startup settings unavailable"; }
+        startup.CheckedChanged += ChangeStartup;
         showDoctor.Visible = false;
         Add(this,heading,28,78,670,40);
         Add(this,detail,30,121,660,56);
@@ -97,26 +121,123 @@ internal sealed class Home : Form {
         check.Click += async delegate { await Restart(); };
         skip.Click += delegate { ShowPair(); };
         showDoctor.Click += delegate { ShowChecks(); };
-        Add(pair,new Label {Text="Request from your device"},0,0,645,24);
+        Add(pair,new Label {Text="1    Select the request from your device"},0,0,645,24);
         Add(pair,pending,0,26,650,34);
-        Add(pair,new Label {Text="Device name"},0,70,260,23);
+        Add(pair,new Label {Text="2    Choose or type a device name"},0,70,260,23);
         Add(pair,nameBox,0,96,260,34);
-        Add(pair,new Label {Text="4-digit PIN"},280,70,145,23);
+        Add(pair,new Label {Text="3    4-digit PIN"},280,70,145,23);
         Add(pair,pin,280,96,145,34);
         Add(pair,send,450,90,200,40);
         Add(pair,new Label {Text="Only approve your own device. It can view and control this PC."},0,141,655,32);
-        Add(pair,paired,0,181,650,52);
-        var hint=TextLine(655,66,10);
-        hint.Text="On the client, open Desktop. Start with H.264 at 60 FPS.\nWii U GamePad   854 × 480   •   3.5 Mbps          MacBook 12   1280 × 720   •   7 Mbps";
-        Add(pair,hint,0,245,655,66);
+        Add(pair,new Label {Text="Paired devices   ·   Allowed to view and control this PC"},0,178,650,23);
+        Add(pair,paired,0,204,428,32);
+        Add(pair,forget,450,199,200,36);
+        forget.BackColor=Color.FromArgb(146,49,59);
+        forget.Enabled=false;
+        forget.Click += async delegate { await Revoke(); };
+        paired.SelectedIndexChanged += delegate { ValidatePin(); };
+        nameBox.Items.AddRange(new object[]{"Wii U","MacBook 12","iPhone","iPad","Apple TV","Android"});
+        nameBox.Text="Wii U";
+        nameBox.TextChanged += delegate { Advice(); };
+        Advice();
+        Add(pair,hint,0,254,655,62);
         pending.SelectedIndexChanged += delegate { pin.Clear(); ValidatePin(); };
         pin.TextChanged += delegate { ValidatePin(); };
         nameBox.TextChanged += delegate { ValidatePin(); };
         send.Click += async delegate { await Approve(); };
         send.Enabled=false;
         timer.Tick += async delegate { await Poll(); };
-        Shown += async delegate { await StartHost(); };
+        Shown += async delegate {
+            InitTray();
+            if(background) ToTray();
+            await StartHost();
+        };
+        Resize += delegate { if(trayReady && WindowState==FormWindowState.Minimized) ToTray(); };
+        FormClosed += delegate { tray.Visible=false; };
+        Disposed += delegate { timer.Dispose(); tray.Dispose(); trayMenu.Dispose(); };
         FormClosing += ClosingHome;
+    }
+
+    void Advice() {
+        string mode=nameBox.Text=="Wii U"?"GamePad   854 × 480   •   3.5 Mbps":
+            nameBox.Text=="MacBook 12"?"MacBook   1280 × 720   •   7 Mbps":"Start with the client defaults";
+        hint.Text="On the client, open Desktop.   "+mode+"\r\nSuggested client settings   •   H.264   •   60 FPS";
+    }
+    static bool StartsAtLogin() {
+        using(var key=Registry.CurrentUser.OpenSubKey(RunKey))
+            return key!=null && String.Equals(key.GetValue("WarpU Home") as string,RunCommand,StringComparison.OrdinalIgnoreCase);
+    }
+    void ChangeStartup(object sender, EventArgs e) {
+        try {
+            using(var key=Registry.CurrentUser.CreateSubKey(RunKey)) {
+                if(startup.Checked) key.SetValue("WarpU Home",RunCommand);
+                else key.DeleteValue("WarpU Home",false);
+            }
+            result.Text=startup.Checked?"Starts after you sign in. Paired devices can access this desktop.":"Automatic start is off.";
+        } catch(Exception ex) {
+            startup.CheckedChanged-=ChangeStartup;
+            startup.Checked=!startup.Checked;
+            startup.CheckedChanged+=ChangeStartup;
+            result.Text=ex.Message;
+        }
+    }
+    void InitTray() {
+        trayMenu.Items.Add("Open WarpU Home",null,delegate { RestoreHome(); });
+        trayMenu.Items.Add("Stop streaming and exit",null,delegate { RestoreHome(); Close(); });
+        tray.ContextMenuStrip=trayMenu;
+        tray.Icon=Icon;
+        tray.Text="WarpU Home · Checking this PC";
+        tray.DoubleClick+=delegate { RestoreHome(); };
+        tray.BalloonTipClicked+=delegate { RestoreHome(); };
+        tray.Visible=true;
+        trayReady=true;
+    }
+    void ToTray() {
+        if(!trayReady || stopping) return;
+        pin.Clear();
+        Hide();
+        timer.Interval=4000;
+        if(!minimizedTip && !background) {
+            minimizedTip=true;
+            tray.ShowBalloonTip(3000,"WarpU Home","Still running. Double-click here to open or right-click to stop.",ToolTipIcon.Info);
+        }
+    }
+    void RestoreHome() {
+        if(stopping || IsDisposed) return;
+        timer.Interval=1200;
+        Show();
+        WindowState=FormWindowState.Normal;
+        Activate();
+        if(pair.Visible && ids.Length==1) pin.Focus();
+    }
+    void UpdateClients(Map[] devices) {
+        string[] current=devices.Select(c=>(string)c["id"]).ToArray();
+        if(paired.Items.Count!=0 && pairedIds.SequenceEqual(current)) return;
+        int i=paired.SelectedIndex;
+        string last=i>=0 && i<pairedIds.Length?pairedIds[i]:null;
+        paired.Items.Clear(); pairedIds=current;
+        foreach(var c in devices) {
+            string key=(string)c["id"];
+            paired.Items.Add(Safe(c["name"])+"   ·   "+key.Substring(Math.Max(0,key.Length-8)));
+        }
+        if(current.Length==0) paired.Items.Add("No paired devices yet");
+        paired.Enabled=current.Length!=0;
+        paired.SelectedIndex=Math.Max(0,Array.IndexOf(current,last));
+    }
+    async Task Revoke() {
+        int i=paired.SelectedIndex;
+        if(asking || busy || stopping || i<0 || i>=pairedIds.Length) return;
+        string id=pairedIds[i];
+        asking=true;
+        try {
+            if(MessageBox.Show(this,"Disconnect "+paired.Text+" and remove its access? It will need a new PIN to return.",
+                "Remove this device",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            busy=true; pair.Enabled=false;
+            var reply=await Exchange(new { forget=id });
+            result.Text=(bool)reply["removed"]?"Access removed. Other pairings were kept.":"Could not confirm removal. Check the host log before restarting.";
+            UpdateState(await Exchange("status"));
+        } catch(Exception e) { if(!stopping) Failure(e); }
+        finally { asking=false; busy=false; pair.Enabled=true; ValidatePin(); }
     }
 
     static string Safe(object value) {
@@ -128,6 +249,7 @@ internal sealed class Home : Form {
         return s.Length==4 && s.All(c => c>='0' && c<='9');
     }
     void ValidatePin() {
+        forget.Enabled=!busy && !asking && paired.SelectedIndex>=0 && paired.SelectedIndex<pairedIds.Length;
         send.Enabled=!busy && !repairing && pending.SelectedIndex>=0 && pending.SelectedIndex<ids.Length && ValidPin(pin.Text) && nameBox.Text.Trim().Length>0;
     }
     static object[] Items(Map state,string key) { return (object[])state[key]; }
@@ -147,7 +269,7 @@ internal sealed class Home : Form {
     }
     void ShowPair() {
         doctor.Visible=false; pair.Visible=true; showDoctor.Visible=true;
-        heading.Text="Open WarpU or Moonlight on your device";
+        heading.Text="Connect with WarpU or Moonlight";
         detail.Text=(string)pair.Tag;
         result.Text="Select this PC on your device. Enter the PIN shown there.";
         AcceptButton=send;
@@ -239,10 +361,10 @@ internal sealed class Home : Form {
             DrawRows();
             if(ok.All(x=>x)) ShowPair(); else ShowChecks();
             started=true;
+            if(trayReady && !Visible && !ok.All(x=>x)) tray.ShowBalloonTip(4000,"WarpU Home","Doctor found issues. Open WarpU Home for details.",ToolTipIcon.Warning);
         }
         if(pair.Visible) detail.Text=(string)pair.Tag;
-        var devices=Items(state,"paired").Select(Safe).ToArray();
-        paired.Text=devices.Length==0?"No paired devices yet.":"Paired    "+String.Join("   /   ",devices);
+        UpdateClients(Items(state,"paired").Cast<Map>().ToArray());
         var requests=Items(state,"requests").Cast<Map>().ToArray();
         var next=requests.Select(x=>(string)x["id"]).ToArray();
         if(!ids.SequenceEqual(next) || pending.Items.Count==0) {
@@ -254,6 +376,13 @@ internal sealed class Home : Form {
             if(ids.Length==0) { pending.Items.Add("Waiting for a device…"); pending.SelectedIndex=0; }
             pending.Enabled=ids.Length>0;
             if(pair.Visible && ids.Length==1) pin.Focus();
+            if(trayReady) {
+                tray.Text=ids.Length>0?"WarpU Home · Pairing request":"WarpU Home · Running";
+                if(!Visible && ids.Length>0 && DateTime.UtcNow>=nextNotice) {
+                    tray.ShowBalloonTip(4000,"WarpU Home","New pairing request. Open WarpU Home to check the address.",ToolTipIcon.Info);
+                    nextNotice=DateTime.UtcNow.AddSeconds(30);
+                }
+            }
         }
     }
 
@@ -269,6 +398,10 @@ internal sealed class Home : Form {
         return (Map)json.DeserializeObject(response);
     }
     void Failure(Exception e) {
+        if(trayReady) {
+            tray.Text="WarpU Home · Host stopped";
+            if(!Visible) tray.ShowBalloonTip(4000,"WarpU Home","Host stopped. Open WarpU Home to check this PC.",ToolTipIcon.Error);
+        }
         timer.Stop(); started=false; ok=null; pair.Visible=false; showDoctor.Visible=false;
         doctor.Visible=true; check.Visible=true; skip.Visible=false;
         foreach(var c in rows) c.Text="";
@@ -288,7 +421,7 @@ internal sealed class Home : Form {
         } catch(Exception e) { Failure(e); }
     }
     async Task Poll() {
-        if(busy || stopping || repairing) return;
+        if(busy || stopping || repairing || asking) return;
         busy=true;
         try {
             var state=await Exchange("status");
@@ -331,7 +464,7 @@ internal sealed class Home : Form {
     async void ClosingHome(object sender,FormClosingEventArgs e) {
         if(e.CloseReason==CloseReason.WindowsShutDown) return;
         e.Cancel=true;
-        if(stopping || repairing) return;
+        if(stopping || repairing || asking) return;
         if(started && MessageBox.Show("Closing WarpU Home stops streaming. Minimize to keep playing. Exit?",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
         stopping=true;
         try { await StopHost(); }
@@ -356,6 +489,14 @@ internal sealed class Home : Form {
             if(!form.send.Enabled) return 14;
             info["requests"]=new object[0]; form.UpdateState(info);
             if(form.pin.Text!="") return 15;
+            form.UpdateClients(new[]{new Map{{"name","TV"},{"id","a"}},new Map{{"name","TV"},{"id","b"}}});
+            form.paired.SelectedIndex=1;
+            form.UpdateClients(new[]{new Map{{"name","TV"},{"id","b"}}});
+            if(form.paired.SelectedIndex!=0 || form.pairedIds[0]!="b") return 16;
+            form.UpdateClients(new Map[0]);
+            if(form.forget.Enabled) return 17;
+            form.nameBox.Text="MacBook 12";
+            if(!form.hint.Text.Contains("1280")) return 18;
         }
         return 0;
     }
@@ -368,8 +509,19 @@ internal sealed class Home : Form {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if(args.Length==1 && args[0]=="--test") return CheckLogic();
-            if(args.Length!=0) return 4;
-            Application.Run(new Home());
+            bool background=args.Length==1 && args[0]=="--background";
+            if(!background && args.Length!=0) return 4;
+            bool first;
+            using(var signal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\WarpUHomeShow",out first)) {
+                if(!first) { if(!background) signal.Set(); return 0; }
+                using(var form=new Home(background)) {
+                    var restore=new Timer { Interval=600 };
+                    restore.Tick+=delegate { if(signal.WaitOne(0)) form.RestoreHome(); };
+                    restore.Start();
+                    Application.Run(form);
+                    restore.Dispose();
+                }
+            }
             return 0;
         } catch(Exception e) {
             if(args.Length==0) MessageBox.Show(e.Message,"WarpU Home");

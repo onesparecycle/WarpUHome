@@ -1,7 +1,7 @@
 [Setup]
 AppId=WarpUHomeNative
 AppName=WarpU Home
-AppVersion=2026.1227.3
+AppVersion=2026.1227.4
 DefaultDirName={autopf}\WarpU Home
 UsePreviousAppDir=no
 DisableDirPage=yes
@@ -20,6 +20,9 @@ SetupLogging=yes
 
 [Files]
 Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "WarpU Home"; Flags: dontcreatekey uninstalldeletevalue
 
 [Icons]
 Name: "{autoprograms}\WarpU Home"; Filename: "{app}\WarpUHome.exe"; WorkingDir: "{app}"
