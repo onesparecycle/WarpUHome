@@ -3,6 +3,7 @@
 #pragma once
 #define COBJMACROS
 #include <d3d11.h>
+#pragma comment(lib, "d3d11.lib")
 
 /**
  * @brief Round trip an XRGB test frame through an offscreen render target.

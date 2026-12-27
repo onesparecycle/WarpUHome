@@ -2,7 +2,28 @@
 
 Owner decision 2026-12-27. No dependency from the Windows 11 streaming milestone.
 No cores, games, BIOS images, launchers or new runtime services ship with this backlog.
-Start only after a separate priority decision. Preserve the desktop path as a control.
+The only enabled experiment is a no-content CI smoke test. Keep product integration deferred. Preserve the desktop path as a control.
+
+## Session 0 smoke test
+
+The session-zero job in [WarpU Auto Lab](../../.github/workflows/warpu-lab.yml) runs
+[check.ps1](../../warpu/session0/check.ps1) on an isolated Windows Server 2025 runner.
+The fixture is libretro-samples tests/test at 7c2ad112d7a5176de2191e473369668da8946b16.
+No core is distributed. The temporary, on-demand service runs as LocalService (S-1-5-19).
+Only the results directory needs service write access. The script removes the service and staging directory.
+
+Both workers must reach a barrier in session 0 before either starts. They each consume 120 XRGB8888
+frames at 320×240, 60,000 stereo PCM sample pairs with nonzero signal and 120 input polls.
+Only B gets Right during frames 30–59. The first different frame must be 30. A third process
+replays A and checks every frame hash. Both workers also round-trip the first frame through
+D3D11 textures. Report HRESULT separately for hardware and software WARP (0 means success).
+A WARP-only pass is valid for this smoke test and says nothing about hardware encoding.
+
+This exercises part of R01–R03. The two workers share a Windows security identity.
+There is no isolation guarantee for untrusted code or saves. The fixture runs unpaced.
+It does not test the Windows 11 GPU, concurrent local play, pre-login pairing, capture,
+NV12 conversion, hardware H.264, audio delivery, client transport or latency.
+Keep the first product experiment in a normal user session with the same frame and PCM callbacks.
 
 ## Questions to answer
 
