@@ -97,7 +97,7 @@ def main():
     setup = subprocess.check_output(["git", "show", source + ":packaging/warpu/native/Setup.iss"], text=True)
     check("AppVersion=" + version in setup.splitlines(), "Version mismatch")
     subprocess.run(["bash", "tools/warpu_release/sources.sh"], env=dict(os.environ, SOURCE=source), check=True)
-    lab = wait_for_run(spec["lab"], source, "lab", {"compare", "session-zero"})
+    lab = wait_for_run(spec["lab"], source, "lab", {"compare", "session-zero", "decoder-client"})
     files = download(lab, "WarpU-Auto-Lab", OUT / "WarpU-Auto-Lab.zip", source)
     check_lab(files)
     with zipfile.ZipFile(OUT / "WarpU-Auto-Lab.zip") as archive:

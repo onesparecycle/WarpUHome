@@ -72,3 +72,26 @@ class DecoderTests(unittest.TestCase):
             clip.write_bytes(b"X" + clip.read_bytes()[1:])
             with self.assertRaisesRegex(ValueError, "CRC"):
                 decoder.catalog(source)
+
+    @unittest.skipUnless((decoder.CLIENT / "tests/autolab/decoder.c").exists(), "needs full client")
+    def test_expanded_source_contract(self):
+        from unittest.mock import patch
+
+        source = {}
+        for file in ("tests/autolab/decoder.c", "src/wiiu/decoder_view.h"):
+            source["Desktop/" + file] = (decoder.CLIENT / file).read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "generated"
+            # Exercise all table names with tiny controlled AUDs. The CI build
+            # separately verifies the full real x264 streams with FFmpeg.
+            with patch("decoder_fixtures.encode", return_value=b"\0\0\0\5\0\0\0\1\x09" * 60):
+                decoder.generate(root)
+            output = decoder.expanded_files(source, root)
+            clips = [key for key in output if key.endswith(".wdb")]
+            self.assertEqual(len(clips), 19)
+            self.assertIn(b"Decoder 52", output["Desktop/src/wiiu/decoder_view.h"])
+            self.assertIn(b"bench.completed==52", output["Desktop/tests/autolab/decoder.c"])
+            self.assertIn(b"bench.failed==44", output["Desktop/tests/autolab/decoder.c"])
+            source["Desktop/src/wiiu/decoder_view.h"] = b"changed by client"
+            with self.assertRaisesRegex(ValueError, "Reconcile updated"):
+                decoder.expanded_files(source, root)

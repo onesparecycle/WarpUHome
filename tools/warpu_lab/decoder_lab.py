@@ -12,11 +12,14 @@ import re
 import shutil
 import statistics
 import struct
+import subprocess
+import tempfile
 import sys
 import zlib
 
-CLIENT = Path(os.environ.get("WARPU_TOOLS", Path(__file__).resolve().parents[2] /
-                             "client-fixture/tools")).resolve().parent
+LOCAL = Path(__file__).resolve().parent
+CLIENT = (LOCAL.parent if (LOCAL / "decoder_report.py").is_file() else
+          Path(os.environ.get("WARPU_TOOLS", LOCAL.parents[1] / "client-fixture/tools")).resolve().parent)
 INCLUDE = Path("src/wiiu/decoder_cases.inc")
 SAMPLES = Path("samples/decoder")
 PHASES = ("decode", "gx2", "tv", "mirror")
@@ -190,18 +193,185 @@ def report(root, files):
                 runs=runs, summary=summary)
 
 
+BUILDER = "garyodernichts/moonlightbuilder@sha256:ea2e20e7316bc11305cfbf53c1650489204b4280ed0f0ae528ac1c22b4278b9b"
+
+
+def expanded_files(source, overlay):
+    """Replace only the media, generated table, suite labels and host mock counts."""
+    entries = catalog(overlay)
+    check(len(entries) == 19 and sum(k.endswith("-c1s1r1") for k in entries) == 11,
+          "The expanded client requires eleven base clips and eight decode variants")
+    result = {k: v for k, v in source.items() if not k.startswith("Desktop/samples/decoder/")}
+    result["Desktop/" + INCLUDE.as_posix()] = (overlay / INCLUDE).read_bytes()
+    for name in entries:
+        file = SAMPLES / (name + ".wdb")
+        result["Desktop/" + file.as_posix()] = (overlay / file).read_bytes()
+    replacements = {
+        "Desktop/tests/autolab/decoder.c": {
+            "bench.count==28": "bench.count==52", "bench.completed==28": "bench.completed==52", "frames==28*240": "frames==52*240",
+            "drawn[i]==1200": "drawn[i]==2640", "bench.count==20": "bench.count==44",
+            "bench.failed==20": "bench.failed==44",
+        },
+        "Desktop/src/wiiu/decoder_view.h": {
+            "Auto Lab  /  Decoder": "Auto Lab  /  Decoder 52",
+            "От 480p60 до 1080p60.": "От 360p30 до 1080p60.",
+            "From 480p60 to 1080p60.": "From 360p30 to 1080p60.",
+            'ru ? "Базовый" : "Standard"': 'ru ? "Базовый 44" : "Standard 44"',
+            'ru ? "Расширенный" : "Extended"': 'ru ? "Расширенный 52" : "Extended 52"',
+            "Откройте CSV с SD в WarpU Studio.": "На ПК запустите decoder_lab.py report для CSV с SD.",
+            "Open the SD report in WarpU Studio from wiiu/apps/warpu.": "Run decoder_lab.py report on the CSV from wiiu/apps/warpu.",
+        },
+    }
+    for key, edits in replacements.items():
+        text = result[key].decode("utf-8")
+        for before, after in edits.items():
+            check(text.count(before) == 1, "Reconcile updated client source: " + key + " " + before)
+            text = text.replace(before, after)
+        result[key] = text.encode("utf-8")
+    result["Desktop/tools/decoder_lab.py"] = Path(__file__).read_bytes()
+    result["Desktop/docs/decoder-lab.md"] = Path(__file__).with_name("decoder-lab.md").read_bytes()
+    return result
+
+
+def verify_generated(overlay):
+    """Decode every generated access unit on the CI host and check H.264 metadata."""
+    for name, spec in catalog(overlay).items():
+        clip = (overlay / SAMPLES / (name + ".wdb")).read_bytes()
+        offset = 0
+        annex = bytearray()
+        cabac, slices, refs = map(int, re.search(r"-c(\d)s(\d)r(\d)$", name).groups())
+        for size in spec["sizes"]:
+            access = clip[offset + 4:offset + 4 + size]
+            nals = re.findall(b"\x00\x00\x01(.)", access, re.DOTALL)
+            check(sum((v[0] & 31) in (1, 5) for v in nals) == slices, "Unexpected slice count in " + name)
+            annex.extend(access)
+            offset += size + 4
+        raw = subprocess.check_output([
+            "ffprobe", "-v", "error", "-f", "h264", "-count_frames", "-show_entries",
+            "stream=codec_name,width,height,nb_read_frames,has_b_frames",
+            "-of", "json", "-i", "pipe:0"], input=annex)
+        stream, = json.loads(raw)["streams"]
+        check(stream["codec_name"] == "h264" and stream["nb_read_frames"] == "60"
+              and stream["has_b_frames"] == 0 and stream["width"] == spec["width"]
+              and stream["height"] == spec["height"]
+              and spec["fps"] > 0, "Unexpected coded stream for " + name)
+        # Raw H.264 demuxers may infer field rate or fall back to 25 fps.
+        # Inspect the actual SPS timing for our progressive test streams.
+        trace = subprocess.run([
+            "ffmpeg", "-hide_banner", "-f", "h264", "-i", "pipe:0", "-frames:v", "1",
+            "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "null", "-"],
+            input=annex, stderr=subprocess.PIPE, check=True).stderr.decode("utf-8", "replace")
+        for field, expected in (("frame_mbs_only_flag", 1), ("num_units_in_tick", 1),
+                                ("time_scale", spec["fps"] * 2), ("max_num_ref_frames", refs),
+                                ("entropy_coding_mode_flag", cabac)):
+            values = re.findall(r"\b" + field + r"\s+[01]+ = (\d+)", trace)
+            check(set(values) == {str(expected)}, "Unexpected " + field + " in " + name)
+
+
+def mock_suite(project, scratch):
+    """Run the pinned client's real test loop with a toy clock and host callbacks."""
+    scratch.mkdir()
+    shutil.copytree(project / SAMPLES, scratch / "decoder")
+    subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", project / "src/wiiu",
+                    project / "tests/autolab/decoder.c", "-o", scratch / "bench"], check=True)
+    subprocess.run([scratch / "bench"], cwd=scratch, check=True, timeout=30)
+    good = report(project, [scratch / "decoder-001.csv"])
+    failure = report(project, [scratch / "decoder-003.csv"])
+    check(len(good["summary"]) == 52 and all(c["statuses"] == ["ok"] for c in good["summary"]),
+          "Invalid mock extended suite")
+    check(len(failure["summary"]) == 44 and
+          all(c["statuses"] == ["decode"] for c in failure["summary"]), "Mock failure lost")
+    try:
+        report(project, [scratch / "decoder-002.csv"])
+    except ValueError:
+        pass
+    else:
+        raise ValueError("Cancelled mock run accepted")
+    print("C mock passed 52 cases and 44 injected failures. No console timings collected.")
+
+
+def build_client(destination):
+    """Cross-compile a clean, pinned Wii U source overlay and package both launchers."""
+    import package_sd as sd
+
+    client_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CLIENT, text=True).strip()
+    host_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    check(client_sha == os.environ["WARPU_DECODER_CLIENT"], "Unexpected Wii U source revision")
+    check(host_sha == os.environ["GITHUB_SHA"], "Unexpected host source revision")
+    destination.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        overlay, replay = base / "clips", base / "repeat"
+        generate(overlay)
+        generate(replay)
+        check(catalog(overlay) == catalog(replay) and sha(overlay / INCLUDE) == sha(replay / INCLUDE),
+              "Two encodes produced different bytes")
+        verify_generated(overlay)
+        source = expanded_files(sd.sources(), overlay)
+        project = base / "Desktop"
+        for key, data in source.items():
+            path = base / key
+            check(path.resolve().is_relative_to(project), "Unexpected archive member")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        mock_suite(project, base / "mock")
+        subprocess.run(["docker", "run", "--rm", "--network=none", "--user",
+                        f"{os.getuid()}:{os.getgid()}", "-v", f"{project}:/project", "-w",
+                        "/project", BUILDER, "make", "-j4", "dist", "dist-hbl"], check=True)
+        wuhb, rpx = project / "warpu.wuhb", project / "warpu.rpx"
+        meta = sd.verify(wuhb, rpx)
+        check(("longname=WarpU | " + sd.VERSION).encode() in meta, "Wrong WUHB release")
+        sd.check_rpx(rpx.read_bytes())
+        for key, data in source.items():
+            check((base / key).read_bytes() == data, "Build changed source: " + key)
+        provenance = dict(client=client_sha, host=host_sha, builder=BUILDER, rpx_sha256=sha(rpx),
+                          ffmpeg=subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines(),
+                          table_sha256=sha(overlay / INCLUDE), same_job_generation_match=True,
+                          cases={"A": 44, "X": 52}, hardware_tested=False)
+        sums = []
+        for mode, stage, binary in (("Aroma", "dist", wuhb), ("HBL", "dist-hbl", rpx)):
+            payload = sd.payload(project / stage, mode)
+            check(payload[sd.APP + sd.STEM + binary.suffix] == binary.read_bytes(), "Wrong binary")
+            check(payload[sd.APP + "warpu.conf.example"] == source["Desktop/warpu.conf"],
+                  "Wrong example config")
+            if mode == "HBL":
+                sd.check_card(payload[sd.APP + "meta.xml"], payload[sd.APP + "icon.png"])
+            for name in catalog(overlay):
+                payload[sd.APP + "decoder/" + name + ".wdb"] = source["Desktop/samples/decoder/" + name + ".wdb"]
+            intro = ("WarpU Decoder 52 / " + mode + " / experimental build\n"
+                     "Back up wiiu/apps/warpu. Keep your config, keys and runtime files.\n"
+                     "Install only this kit's binary and matching decoder folder. Avoid duplicate launchers.\n"
+                     "From Home press Down > ZR > Plus, then X for 52 cases. Keep Live off.\n"
+                     "Analyze on PC from the extracted kit root using Python 3.13:\n"
+                     "py -3.13 Desktop/tools/decoder_lab.py report decoder-001.csv --out results.json\n"
+                     "See Desktop/docs/decoder-lab.md. Stock WarpU Studio expects a different suite.\n"
+                     "The same client version label may be used for stock builds. Check for Decoder 52.\n")
+            files = {**source, **payload, "START-HERE.txt": intro.encode(),
+                     "BUILD.json": json.dumps(provenance, indent=2).encode()}
+            output = destination / ("WarpU-Decoder52-" + mode + ".zip")
+            sd.write_zip(output, files)
+            second = base / output.name
+            sd.write_zip(second, files)
+            check(sha(second) == sha(output), "Inconsistent packaging")
+            sums.append(f"{sha(output)}  {output.name}")
+        (destination / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="ascii")
+        print(*sums, sep="\n")
+
+
 def main():
     """Expose the lab without external Python packages or a running host."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=CLIENT, help="Matching client tree or generated overlay")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("pack", "generate"):
+    for name in ("pack", "generate", "ci-build"):
         sub.add_parser(name).add_argument("destination", type=Path)
     read = sub.add_parser("report")
     read.add_argument("files", nargs="+", type=Path)
     read.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    if args.action == "generate":
+    if args.action == "ci-build":
+        build_client(args.destination)
+    elif args.action == "generate":
         generate(args.destination)
     elif args.action == "pack":
         pack(args.source, args.destination)

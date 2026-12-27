@@ -44,6 +44,7 @@
 #include "video.h"
 #include "warpu_game_lists.h"
 #include "warpu_profiles.h"
+#include "warpu_tv.h"
 #ifdef _WIN32
   #include "platform/windows/misc.h"
 #endif
@@ -309,6 +310,37 @@ namespace nvhttp {
    * @brief Case-insensitive map used for HTTP headers and query parameters.
    */
   using args_t = SimpleWeb::CaseInsensitiveMultimap;
+
+#ifdef _WIN32
+  /**
+   * @brief Report a primary display driver test, never apply a video mode.
+   * @param tree Successful authenticated launch or resume response.
+   * @param args Request fields.
+   * @param session Effective stream mode.
+   */
+  void check_tv_mode(pt::ptree &tree, const args_t &args, const rtsp_stream::launch_session_t &session) {
+    if (!warpu_tv::requested(args, session.width, session.height, session.fps) || !platf::is_home_host()) {
+      return;
+    }
+    const char *result = "unknown";
+    if (GetSystemMetrics(SM_CMONITORS) == 1 && !GetSystemMetrics(SM_REMOTESESSION)) {
+      DEVMODEW mode {};
+      mode.dmSize = sizeof(mode);
+      mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+      mode.dmPelsWidth = static_cast<DWORD>(session.width);
+      mode.dmPelsHeight = static_cast<DWORD>(session.height);
+      mode.dmDisplayFrequency = 60;
+      const auto status = ChangeDisplaySettingsExW(nullptr, &mode, nullptr, CDS_TEST, nullptr);
+      if (status == DISP_CHANGE_SUCCESSFUL) {
+        result = "supported";
+      } else if (status == DISP_CHANGE_BADMODE) {
+        result = "unsupported";
+      }
+    }
+    tree.put("root.WarpUHomeTV", result);
+    BOOST_LOG(info) << "WarpU TV driver test " << session.width << "x" << session.height << " at 60 Hz: " << result;
+  }
+#endif
   /**
    * @brief Shared HTTPS response object passed to GameStream handlers.
    */
@@ -1436,6 +1468,11 @@ namespace nvhttp {
     // Only include the MAC address for requests sent from paired clients over HTTPS.
     // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
     if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+#ifdef _WIN32
+      if (platf::is_home_host()) {
+        tree.put("root.WarpUHomeMode", 1);
+      }
+#endif
       tree.put("root.mac", platf::get_mac_address(net::addr_to_normalized_string(local_endpoint.address())));
     } else {
       tree.put("root.mac", "00:00:00:00:00:00");
@@ -1668,6 +1705,9 @@ namespace nvhttp {
     );
     tree.put("root.gamesession", 1);
 
+#ifdef _WIN32
+    check_tv_mode(tree, args, *launch_session);
+#endif
     rtsp_stream::launch_session_raise(launch_session);
 
     // Stream was started successfully, we will revert the config when the app or session terminates
@@ -1782,6 +1822,9 @@ namespace nvhttp {
     );
     tree.put("root.resume", 1);
 
+#ifdef _WIN32
+    check_tv_mode(tree, args, *launch_session);
+#endif
     rtsp_stream::launch_session_raise(launch_session);
   }
 

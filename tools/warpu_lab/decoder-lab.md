@@ -1,6 +1,28 @@
 # Local Wii U Decoder Lab
 
-Run these commands from the extracted Auto Lab archive using Python 3.13. This experiment runs on a Wii U with [the matching benchmark client](https://github.com/onesparecycle/moonlight-wiiu/tree/a72204fc8f92d58d3b678597566e4b3205119d55). The host does not need to stream. The clips contain moving synthetic test patterns without sound. Do not mix the decoder CSVs with stream telemetry.
+Run these commands from the extracted Auto Lab archive using Python 3.13. This experiment runs on a Wii U with [the matching benchmark client](https://github.com/onesparecycle/moonlight-wiiu/tree/16e48506498a7fea233959dd28d528e9c09c241b). The host does not need to stream. The clips contain moving synthetic test patterns without sound. Do not mix the decoder CSVs with stream telemetry.
+
+## Ready-to-run Decoder 52 build
+
+Download **WarpU-Decoder52-WiiU** from the matching WarpU Auto Lab Actions run. Its two separate ZIPs target Aroma (WUHB) and Homebrew Launcher (RPX). Check SHA256SUMS. Extract only the one you need. Both include the matching app, 19 WDB files, complete client source under Desktop, build provenance and the dedicated report tool.
+
+Back up your existing SD application folder. Move old WarpU launch binaries out of the launch path. Copy the chosen kit's executable, its decoder folder and the matching launcher metadata into wiiu/apps/warpu. Keep your own config, keys and runtime files. Do not mix clips with a different build. The version label alone cannot distinguish the variant. Check for **Decoder 52** in the decoder screen.
+
+Keep Live off. Press Down → ZR → Plus from Home. Press A for 44 cases or X for 52. Record three independent complete runs in the same display mode. From the directory containing the extracted Desktop and wiiu folders, run the matching analyzer. Replace the three paths with your SD reports.
+
+```powershell
+py -3.13 Desktop/tools/decoder_lab.py report decoder-001.csv decoder-002.csv decoder-003.csv --out series.json
+```
+
+The ordinary Auto Lab kit and stock Studio are still tied to 13 clips and the 20/28-case table. Keep the 52-case analyzer and its media together. With the Auto Lab command line you can also specify `--source C:\Decoder52\Desktop` before `report`. The expanded app still uses the normal WarpU data directory. Restore your backed-up app and its matching decoder folder when finished.
+
+### Reproducibility and limits
+
+The decoder-client job starts from a clean Git archive of the exact client revision. It generates two copies of all 19 fixtures, compares table and clip digests, decodes all 60 frames per clip with FFprobe, and checks progressive SPS timing, reference limit, entropy mode and slice counts. It runs the client C loop against simulated callbacks. This exercises the 52-case sequence, aborted capture rejection and 44 injected decoder errors. Synthetic timings never enter the distributed kit.
+
+The pinned devkitPPC container builds both launch layouts in an isolated directory. CI validates PowerPC RPX, compares the embedded Aroma RPX with HBL, creates each archive twice from the same material and checks archive hashes. BUILD.json records source revisions, toolchain digest, FFmpeg version and media table digest. This establishes same-job checks only. The runner's FFmpeg package can change, and two independent toolchain runs may emit different binary metadata. Preserve the actual artifacts for comparisons.
+
+For a new cross-build, use the matching host and client revisions from BUILD.json. Check the client out into client-fixture at the root of the host checkout. Set WARPU_TOOLS to client-fixture/tools, WARPU_DECODER_CLIENT to the pinned client revision and GITHUB_SHA to the host revision. Run `python3 tools/warpu_lab/decoder_lab.py ci-build decoder-kits` on Linux with Git, FFmpeg/libx264, a C compiler and Docker. Use a fresh destination.
 
 ## Prepare a stock benchmark
 
