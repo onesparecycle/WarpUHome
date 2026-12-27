@@ -1,0 +1,38 @@
+---
+name: WarpU client and host interoperability
+on:
+  push:
+    branches: [develop, 'lab/windows-*']
+    paths:
+      - '.github/workflows/warpu-interop.yml'
+      - '.github/workflows/warpu-lab.yml'
+      - 'warpu/interop/**'
+      - 'src/warpu*.h'
+      - 'src/stream.cpp'
+      - 'src/nvhttp.cpp'
+      - 'tools/warpu_lab/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  control-and-frames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read the exact console revision from Auto Lab
+        id: client
+        run: |
+          revision=$(awk '$1 == "WARPU_DECODER_CLIENT:" {print $2}' .github/workflows/warpu-lab.yml)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: onesparecycle/moonlight-wiiu
+          ref: ${{ steps.client.outputs.revision }}
+          path: console
+          persist-credentials: false
+      - name: Match C client counters and frame logs with C++ sender and Lab
+        run: bash warpu/interop/run.sh console
