@@ -57,6 +57,12 @@ jobs:
             tools/warpu_lab/requirements.txt
             client-fixture/LICENSE
             client-fixture/docs/qa.md
+            client-fixture/docs/physical-lab.md
+            client-fixture/server/lab.html
+            client-fixture/server/compare.html
+            client-fixture/tools/inspect_logs.py
+            client-fixture/tools/input_lab.py
+            client-fixture/tools/phone_delay.py
             client-fixture/server/motion.html
             client-fixture/tools/warpu_live.py
             client-fixture/tools/warpu_qa.py

@@ -17,6 +17,8 @@ import time
 import zipfile
 from pathlib import Path
 
+import sweep
+
 BASE = "c3b0557a244d398f4d3254bf086e66da9083f7ae"
 ORDER = "ABBAAB"
 PROFILES = {
@@ -47,7 +49,17 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def prepare(root, artifacts, profile, peer, encoder, link):
+def prepare(root, artifacts, profile, peer, encoder, link, controls=None, method=None):
+    """Prepare both portable builds, optionally with one shared experimental condition."""
+    experiment = {}
+    if controls is not None:
+        experiment["controls"] = sweep.normalize(encoder, controls)
+        if method is None:
+            method = "live" if profile == "gamepad" else "camera"
+    if method is not None:
+        require(method == "camera" or (method == "live" and profile == "gamepad"),
+                "Use camera for TV and Mac")
+        experiment["method"] = method
     ip = ipaddress.IPv4Address(peer)
     require(
         any(
@@ -99,6 +111,7 @@ def prepare(root, artifacts, profile, peer, encoder, link):
             "encoder": encoder,
             "link": link,
             "builds": builds,
+            **experiment,
         },
     )
     print("Pair on trial 1 only. Run order: A B B A A B. Keep private/ and logs local.")
@@ -109,15 +122,8 @@ def trial(root, number):
     return read(root / "plan.json"), ORDER[number - 1], root / str(number)
 
 
-def host(root, number):
-    plan, arm, folder = trial(root, number)
-    build = plan["builds"][arm]
-    exe = root / build["exe"]
-    require(
-        os.name == "nt" and digest(exe) == build["binary"],
-        "Need the original Windows executable",
-    )
-    folder.mkdir()
+def host_settings(root, plan, arm, folder):
+    """Use identical measured controls in A and B. Only B gets WarpU pacing."""
     state = root / "private"
     settings = {
         "file_state": state / "state.json",
@@ -133,9 +139,25 @@ def host(root, number):
         "fec_percentage": 20,
         "min_log_level": 1,
     }
-    preset, width, height, bitrate = PROFILES[plan["profile"]]
+    if "controls" in plan:
+        settings.update(sweep.normalize(plan["encoder"], plan["controls"]))
+    preset = PROFILES[plan["profile"]][0]
     if arm == "B":
         settings.update(warpu_pacing=preset, warpu_peer=plan["peer"])
+    return settings
+
+
+def host(root, number):
+    plan, arm, folder = trial(root, number)
+    build = plan["builds"][arm]
+    exe = root / build["exe"]
+    require(
+        os.name == "nt" and digest(exe) == build["binary"],
+        "Need the original Windows executable",
+    )
+    settings = host_settings(root, plan, arm, folder)
+    _, width, height, bitrate = PROFILES[plan["profile"]]
+    folder.mkdir()
     config = folder / "lab.conf"
     config.write_text(
         "".join(f"{k} = {v}\n" for k, v in settings.items()), encoding="utf-8"
@@ -358,6 +380,12 @@ def measure(root, number, tools, movie, wii_csv):
         "Unexpected stream settings",
     )
     packet = field("packetSize")
+    evidence = {}
+    if "controls" in plan:
+        evidence = sweep.verify(plan, log, packet)
+        packet = evidence["effective_packet"]
+        require(plan.get("method") == ("camera" if movie else "live"),
+                "Measurement method differs from the planned sweep")
     encoders = re.findall(r"Creating encoder \[([^\]]+)\]", log)
     expected = {"nvenc": "h264_nvenc", "quicksync": "h264_qsv", "amdvce": "h264_amf"}
     require(
@@ -365,6 +393,9 @@ def measure(root, number, tools, movie, wii_csv):
         "Expected hardware H.264 encoder",
     )
     if arm == "B":
+        if evidence:
+            active = re.findall(r"WarpU LAN preset=\d+ mode=\d+x\d+ fps=60 codec=0 packet=(\d+)", log)
+            require(active == [str(packet)], "Sender packet size disagrees with negotiated cap")
         require(
             f"WarpU LAN preset={preset} mode={w}x{h} fps=60 codec=0 " in log
             and f"WarpU schedule preset={preset} " in log,
@@ -388,11 +419,13 @@ def measure(root, number, tools, movie, wii_csv):
             method="camera" if movie else "live",
             metrics=metrics,
             source=digest(movie or folder / "live.jsonl"),
+            **evidence,
         ),
     )
 
 
-def report(root):
+def comparison(root):
+    """Recompute a comparison without trusting or overwriting an existing report."""
     plan = read(root / "plan.json")
     rows = [read(root / str(n) / "metrics.json") for n in range(1, 7)]
     require(len({r["source"] for r in rows}) == 6, "Repeated recording")
@@ -409,6 +442,9 @@ def report(root):
     if rows[0]["method"] == "camera":
         periods = [r["metrics"]["camera_step_ms"] for r in rows]
         require(max(periods) < min(periods) * 1.05, "Camera rates differ")
+    experiment = {}
+    if "controls" in plan:
+        experiment = sweep.evidence(plan, rows)
     table = {}
     for name in sorted(rows[0]["metrics"]):
         a, b = ([r["metrics"][name] for r in rows if r["arm"] == arm] for arm in "AB")
@@ -419,21 +455,24 @@ def report(root):
             "paired_delta": statistics.median(deltas),
             "pairs": deltas,
         }
-        print(
-            f"{name:30} A {table[name]['A']:8.3f} B {table[name]['B']:8.3f} B-A {table[name]['paired_delta']:+8.3f}"
-        )
-    write(
-        root / "comparison.json",
-        {
-            "packet": rows[0]["packet"],
-            "profile": plan["profile"],
-            "encoder": plan["encoder"],
-            "link": plan["link"],
-            "commits": {k: v["commit"] for k, v in plan["builds"].items()},
-            "method": rows[0]["method"],
-            "metrics": table,
-        },
-    )
+    return {
+        "packet": rows[0]["packet"],
+        "profile": plan["profile"],
+        "encoder": plan["encoder"],
+        "link": plan["link"],
+        "commits": {k: v["commit"] for k, v in plan["builds"].items()},
+        "method": rows[0]["method"],
+        "metrics": table,
+        **experiment,
+    }
+
+
+def report(root):
+    """Save a validated, read-only snapshot of this completed series."""
+    result = comparison(root)
+    for name, row in result["metrics"].items():
+        print(f"{name:30} A {row['A']:8.3f} B {row['B']:8.3f} B-A {row['paired_delta']:+8.3f}")
+    write(root / "comparison.json", result)
 
 
 def main():

@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import compare as lab
+import sweep
 
 
 class Comparison(unittest.TestCase):
@@ -28,6 +29,60 @@ class Comparison(unittest.TestCase):
 
     def prepare(self):
         lab.prepare(self.root, self.base, "gamepad", "192.168.1.25", "nvenc", "wifi24")
+
+    def test_shared_controls_and_limits(self):
+        for encoder, key, value in (("nvenc", "nvenc_preset", "3"),
+                                    ("quicksync", "qsv_coder", "cavlc"),
+                                    ("amdvce", "amd_quality", "speed")):
+            plan = dict(encoder=encoder, profile="gamepad", peer="192.168.1.25",
+                        controls={key: value, "fec_percentage": 10, "packetsize": 1024})
+            a, b = [lab.host_settings(self.root, plan, arm, self.root / "1") for arm in "AB"]
+            self.assertEqual(a[key], value)
+            self.assertEqual(a["fec_percentage"], "10")
+            self.assertEqual(b["packetsize"], "1024")
+            self.assertEqual(b.pop("warpu_pacing"), 1)
+            self.assertEqual(b.pop("warpu_peer"), plan["peer"])
+            self.assertEqual(a, b)
+        for option in ({"amd_rc": "cbr"}, {"qsv_coder": "cabac"}, {"packetsize": -1},
+                       {"log_path": "private"}, {"nvenc_preset": "3\nother=enabled"},
+                       {"nvenc_twopass": "unknown"}, {"fec_percentage": 100}):
+            with self.assertRaises(ValueError):
+                sweep.normalize("nvenc", option)
+        with self.assertRaises(ValueError):
+            sweep.conditions("nvenc", "packetsize", ["1024", "1024"], [])
+        with self.assertRaises(ValueError):
+            sweep.conditions("nvenc", "packetsize", ["1024", "1200"], ["packetsize=0"])
+
+    def test_sweep(self):
+        root = self.root
+        sweep.prepare(root, self.base, "gamepad", "192.168.1.25", "nvenc", "wifi24",
+                      "packetsize", ["0", "1024"], ["nvenc_preset=3"], "live", "a" * 40)
+        for series, cap in (("01", 0), ("02", 1024)):
+            self.root = root / series
+            for n in range(1, 7):
+                trial = self.fixture(n)
+                plan = lab.read(self.root / "plan.json")
+                log = trial / "host.log"
+                data = log.read_text()
+                data += "".join(f"config: '{k}' = {v}\n" for k, v in plan["controls"].items())
+                data += "a=x-nv-vqos[0].fec.minRequiredFecPackets:2\n"
+                data += "Final adjusted video encoding bitrate is 2348 Kbps\n"
+                if cap:
+                    with self.assertRaisesRegex(ValueError, "Packet limit"):
+                        sweep.verify(plan, data, 1392)
+                    data = data.replace("packet=1392", "packet=1024")
+                    data += "packetsize limit: 1392 -> 1024 bytes\n"
+                    with (trial / "live.jsonl").open("a") as out:
+                        out.write('\n{"action":"complete"}')
+                log.write_text(data)
+                lab.measure(self.root, n, None, None, None)
+            lab.report(self.root)
+        results = sweep.summarize(root)
+        self.assertEqual([r["effective_packet"] for r in results["series"]], [1392, 1024])
+        self.assertEqual([r["requested_packet"] for r in results["series"]], [1392, 1392])
+        (self.root / "4" / "lab.conf").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "controls changed"):
+            sweep.summarize(root)
 
     def test_hash(self):
         next(self.base.rglob("*.zip")).write_bytes(b"bad")

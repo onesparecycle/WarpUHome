@@ -14,8 +14,10 @@ from dashboard import Dashboard
 
 def capture(app, path):
     """Render the Tk client area using a private GDI bitmap, never the desktop."""
-    app.update()
-    app.update_idletasks()
+    for _ in range(3):
+        app.update_idletasks()
+        app.update()
+        app.after(80)
     user = c.WinDLL("user32")
     gdi = c.WinDLL("gdi32")
     hwnd = w.HWND(app.winfo_id())
@@ -48,8 +50,8 @@ if __name__ == "__main__":
     dashboard = Dashboard(root)
     out = Path("lab-preview")
     out.mkdir(exist_ok=True)
-    for name, draw in [("compare", dashboard.setup), ("decoder", dashboard.decoder),
-                       ("sender", dashboard.sender)]:
+    for name, draw in [("compare", dashboard.setup), ("sweep", dashboard.sweep), ("decoder", dashboard.decoder),
+                       ("sender", dashboard.sender), ("client", dashboard.client)]:
         draw()
         capture(root, out / (name + ".png"))
     dashboard.close()

@@ -42,6 +42,7 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+#include "warpu_game_lists.h"
 #include "warpu_profiles.h"
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -613,13 +614,18 @@ namespace nvhttp {
    * @brief Keep the native client's name, certificate and policy bound to one verified request.
    * @param request HTTPS launch or resume request.
    * @param session Destination launch state.
+   * @param games Per-pairing game list for this launch.
    * @return False when a native request no longer resolves to an enabled pairing.
    */
-  bool bind_launch_client([[maybe_unused]] const req_https_t &request, rtsp_stream::launch_session_t &session) {
+  bool bind_launch_client([[maybe_unused]] const req_https_t &request, rtsp_stream::launch_session_t &session, [[maybe_unused]] warpu_games::list_t &games) {
 #ifdef _WIN32
     if (platf::is_home_host()) {
       std::lock_guard lock {client_auth_mutex()};
-      return warpu_profiles::resolve(verified_requests, request, client_root.named_devices, platf::appdata() / "warpu-profiles-v1.txt", session);
+      if (!warpu_profiles::resolve(verified_requests, request, client_root.named_devices, platf::appdata() / "warpu-profiles-v1.txt", session)) {
+        return false;
+      }
+      games = warpu_games::load(platf::appdata(), verified_requests.find(request));
+      return true;
     }
 #endif
     session.client_cert = last_verified_client_cert;
@@ -1507,8 +1513,26 @@ namespace nvhttp {
     auto &apps = tree.add_child("root", pt::ptree {});
 
     apps.put("<xmlattr>.status_code", 200);
+    warpu_games::list_t games;
+#ifdef _WIN32
+    if (platf::is_home_host()) {
+      std::lock_guard lock {client_auth_mutex()};
+      const auto uuid = verified_requests.find(request);
+      const auto &devices = client_root.named_devices;
+      const auto device = std::ranges::find(devices, uuid, &named_cert_t::uuid);
+      if (uuid.empty() || device == devices.end() || !device->enabled || std::ranges::count(devices, uuid, &named_cert_t::uuid) != 1) {
+        apps.put("<xmlattr>.status_code", 401);
+        return;
+      }
+      games = warpu_games::load(platf::appdata(), uuid);
+    }
+#endif
 
-    for (auto &proc : proc::proc.get_apps()) {
+    const auto &catalog = proc::proc.get_apps();
+    for (const auto &proc : catalog) {
+      if (!games.permits(proc.id, catalog)) {
+        continue;
+      }
       pt::ptree app;
 
       app.put("IsHdrSupported"s, video::active_hevc_mode >= 3 ? 1 : 0);
@@ -1574,10 +1598,17 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
-    if (!bind_launch_client(request, *launch_session)) {
+    warpu_games::list_t games;
+    if (!bind_launch_client(request, *launch_session, games)) {
       tree.put("root.gamesession", 0);
       tree.put("root.<xmlattr>.status_code", 401);
       tree.put("root.<xmlattr>.status_message", "Reconnect with an enabled paired device");
+      return;
+    }
+    if (!games.permits(std::to_string(appid), proc::proc.get_apps())) {
+      tree.put("root.gamesession", 0);
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "This app is not on this device's game list");
       return;
     }
 
@@ -1695,10 +1726,17 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
-    if (!bind_launch_client(request, *launch_session)) {
+    warpu_games::list_t games;
+    if (!bind_launch_client(request, *launch_session, games)) {
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 401);
       tree.put("root.<xmlattr>.status_message", "Reconnect with an enabled paired device");
+      return;
+    }
+    if (!games.permits(std::to_string(current_appid), proc::proc.get_apps())) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "This app is not on this device's game list");
       return;
     }
 

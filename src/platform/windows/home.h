@@ -16,6 +16,7 @@
 #include "src/network.h"
 #include "src/nvhttp.h"
 #include "src/platform/common.h"
+#include "src/process.h"
 #include "src/rtsp.h"
 
 namespace warpu::home {
@@ -138,6 +139,17 @@ namespace warpu::home {
       if (request == "status") {
         result = snapshot();
         result["doctor"] = doctor;
+      } else if (request == "games") {
+        // A private parse keeps this thread off the running process manager's mutable app list.
+        auto catalog = proc::parse(config::stream.file_apps);
+        if (catalog) {
+          result["games"] = nlohmann::json::array();
+          for (const auto &game : catalog->get_apps()) {
+            result["games"].push_back({{"id", game.id}, {"name", game.name}, {"desktop", game.cmd.empty()}});
+          }
+        } else {
+          result["error"] = "Could not read the game list";
+        }
       } else if (request.contains("forget")) {
         result["removed"] = forget(request);
       } else if (valid_approval(request)) {

@@ -20,7 +20,7 @@ internal static class Profiles {
             throw new InvalidDataException("A device ID is invalid.");
         return id;
     }
-    static SortedDictionary<string,string> Devices(string state) {
+    internal static SortedDictionary<string,string> Devices(string state) {
         var root=(Map)((Map)new JavaScriptSerializer().DeserializeObject(state))["root"];
         var devices=new SortedDictionary<string,string>(StringComparer.Ordinal);
         object rows;

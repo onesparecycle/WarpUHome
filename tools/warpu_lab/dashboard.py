@@ -151,28 +151,48 @@ class Dashboard:
         window.title("WarpU Lab 2.0")
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.option_add("*Font", "{Segoe UI} 10")
-        ttk.Style().configure("TButton", padding=(9, 6))
-        self.shell = ttk.Frame(window, padding=24)
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 10), background="#ffffff", foreground="#15233c")
+        style.configure("TButton", padding=(14, 7), borderwidth=0, background="#e6f4f2", foreground="#056659")
+        style.map("TButton", background=[("active", "#cdeae5"), ("pressed", "#afd6cf")])
+        style.configure("Go.TButton", background="#07685f", foreground="white", font=("Segoe UI", 10, "bold"))
+        style.map("Go.TButton", background=[("active", "#085449")])
+        style.configure("TCombobox", padding=4, arrowsize=14, fieldbackground="#f3f6fa")
+        style.map("TCombobox", fieldbackground=[("readonly", "#f3f6fa")])
+        style.configure("TEntry", padding=4)
+        top = tk.Frame(window, bg="#15233c", padx=26, pady=14)
+        top.pack(fill="x")
+        tk.Label(top, text="WarpU", font=("Segoe UI", 16, "bold"), fg="#ffffff", bg="#15233c").pack(side="left")
+        tk.Label(top, text="   /   AUTO LAB   2.0", font=("Segoe UI", 10, "bold"), fg="#6eecc6", bg="#15233c").pack(side="left")
+        self.step = tk.Label(top, font=("Segoe UI", 9, "bold"), bg="#15233c", fg="white")
+        self.step.pack(side="right")
+        self.shell = ttk.Frame(window, padding=(26, 18, 26, 8))
         self.shell.pack(fill="both", expand=True)
-        self.heading = ttk.Label(self.shell, font=("Segoe UI", 19, "bold"), foreground="#14334b")
+        self.heading = ttk.Label(self.shell, font=("Segoe UI", 18, "bold"), foreground="#14334b")
         self.heading.pack(anchor="w")
+        self.status = ttk.Label(self.shell, wraplength=628, foreground="#195f5b")
+        self.status.pack(side="bottom", anchor="w")
         self.body = ttk.Frame(self.shell)
-        self.body.pack(fill="both", expand=True, pady=12)
-        self.status = ttk.Label(self.shell, wraplength=670, foreground="#195f5b")
-        self.status.pack(anchor="w")
+        self.body.pack(fill="both", expand=True, pady=6)
+        window.minsize(722, 500)
         self.setup()
 
     def screen(self, title):
         for widget in self.body.winfo_children():
             widget.destroy()
+        self.step.configure(text={"Compare Sunshine and WarpU Home": "HOST COMPARISON",
+                                  "Wii U decoder benchmark": "LOCAL VIDEO",
+                                  "Inspect sender timing": "NETWORK"}.get(title, "EXPERIMENT"))
         self.heading.configure(text=title)
         self.status.configure(text="")
 
     def line(self, text):
-        ttk.Label(self.body, text=text, wraplength=680, justify="left").pack(anchor="w", pady=6)
+        ttk.Label(self.body, text=text, wraplength=630, justify="left").pack(anchor="w", pady=6)
 
     def button(self, text, callback):
-        ttk.Button(self.body, text=text, command=callback).pack(anchor="w", pady=4)
+        kind = "Go.TButton" if text.startswith(("Start", "Measure sender", "Prepare", "Import", "Show timed")) else "TButton"
+        ttk.Button(self.body, text=text, command=callback, style=kind).pack(anchor="w", pady=4)
 
     def setup(self):
         self.screen("Compare Sunshine and WarpU Home")
@@ -196,12 +216,124 @@ class Dashboard:
             box.pack(side="left")
         self.values[0].trace_add("write", lambda *_: self.values[1].set(
             MODES[0] if self.values[0].get() == PROFILES["gamepad"] else MODES[1]))
-        self.line("Select a folder with the two trusted GitHub downloads, build-Upstream-x64.zip and build-WarpUHome-x64.zip. Keep your session private.")
-        self.button("Choose builds and prepare", self.prepare)
-        self.button("Resume a local session", self.resume)
-        self.button("Wii U decoder benchmark", self.decoder)
-        self.button("Inspect sender timing", self.sender)
-        self.button("Read the test procedure", lambda: os.startfile(BASE / "docs/warpu/auto-lab.md"))
+        self.line("Select the folder with both build ZIPs from one Windows comparison run.")
+        actions = ttk.Frame(self.body)
+        actions.pack(anchor="w", pady=(6, 14))
+        ttk.Button(actions, text="Choose builds", command=self.prepare, style="Go.TButton").pack(side="left")
+        ttk.Button(actions, text="Resume a session", command=self.resume).pack(side="left", padx=8)
+        ttk.Button(actions, text="Instructions", command=lambda: self.guide(BASE / "docs/warpu/auto-lab.md")).pack(side="left")
+        ttk.Separator(self.body).pack(fill="x", pady=5)
+        extras = ttk.Frame(self.body)
+        extras.pack(anchor="w", pady=9)
+        ttk.Label(extras, text="Other tests", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 20))
+        ttk.Button(extras, text="Wii U decoder", command=self.decoder).pack(side="left")
+        ttk.Button(extras, text="Sender timing", command=self.sender).pack(side="left", padx=8)
+        ttk.Button(extras, text="Parameter sweep", command=self.sweep).pack(side="left")
+
+        ttk.Button(extras, text="Client logs", command=self.client).pack(side="left")
+
+    def sweep(self):
+        """Use one variable at a time on the same pair of builds."""
+        if self.busy:
+            return
+        import sweep
+        device, mode, encoder, link, peer = [v.get().strip() for v in self.values]
+        profile = next(k for k, v in PROFILES.items() if v == device)
+        self.screen("Compare two settings")
+        self.line(f"{device}    /    {encoder}    /    {link}    /    {peer or 'Set the client address on the main screen'}")
+        self.line("Choose one parameter. Each value gets its own six trials and separate pairing. Keep the scene, client and network unchanged.")
+        choices = {**sweep.COMMON, **sweep.ENCODERS[encoder]}
+        axis = ttk.Combobox(self.body, values=list(choices), state="readonly", width=33)
+        axis.pack(anchor="w", pady=6)
+        row = ttk.Frame(self.body)
+        row.pack(anchor="w", pady=6)
+        values = []
+        for name in ("First", "Second"):
+            ttk.Label(row, text=name).pack(side="left")
+            value = ttk.Combobox(row, state="readonly", width=12)
+            value.pack(side="left", padx=12)
+            values.append(value)
+
+        def refresh(*_):
+            items = choices[axis.get()]
+            for i, value in enumerate(values):
+                value.configure(values=items)
+                value.current(i if axis.get() != "fec_percentage" else (2, 4)[i])
+
+        axis.current(0)
+        axis.bind("<<ComboboxSelected>>", refresh)
+        refresh()
+
+        def begin():
+            if self.busy:
+                return
+            a, b = [v.get() for v in values]
+            if not peer or a == b:
+                messagebox.showinfo("Two settings", "Set a client address on the main screen and choose distinct settings.")
+                return
+            builds = filedialog.askdirectory(title="Folder with both trusted Actions downloads")
+            if not builds:
+                return
+            root = Path(os.environ["LOCALAPPDATA"]) / "WarpU Lab" / "sessions" / ("sweep-" + uuid.uuid4().hex[:8])
+            args = [str(PYTHON), "-B", str(HERE / "sweep.py"), "prepare", str(root), builds,
+                    profile, peer, encoder, link, "--axis", axis.get(), "--values", a, b,
+                    "--method", "camera" if mode == "Camera" else "live"]
+            self.job("Verifying both builds and preparing two series…", lambda: run_tool(args), lambda _: self.load(root / "01"))
+
+        def summarize():
+            if self.busy:
+                return
+            folder = filedialog.askdirectory(title="Parent folder of both completed series")
+            if folder:
+                args = [str(PYTHON), "-B", str(HERE / "sweep.py"), "report", folder]
+                self.job("Checking all twelve trials…", lambda: run_tool(args),
+                         lambda _: self.status.configure(text="Saved sweep-results.json in " + folder))
+
+        self.button("Prepare two series", begin)
+        self.line("After series 01, choose Resume a session and open 02. Select the parent folder to compare the completed series.")
+        self.button("Compare completed series", summarize)
+        self.button("Experiment guide", lambda: self.guide(HERE / "sweep.md"))
+        self.button("Back", lambda: None if self.busy else self.setup())
+
+    def client(self):
+        if self.busy:
+            return
+        self.screen("Client logs and physical tests")
+        self.line("Copy one Wii U session folder from the SD card to the PC. Keep the matching summary, frame and event files together. Do not select a decoder benchmark CSV.")
+
+        def inspect():
+            if self.busy:
+                return
+            source = filedialog.askopenfilename(title="Wii U session summary",
+                                                filetypes=[("Stream summary", "*-summary.csv")])
+            if not source:
+                return
+            out = Path(source).parent / ("local-report-" + uuid.uuid4().hex[:8] + ".html")
+            args = [str(PYTHON), "-I", "-B", str(TOOLS / "inspect_logs.py"), source, "--html", str(out)]
+            self.job("Reading session…", lambda: run_tool(args),
+                     lambda _: self.status.configure(text="Saved local report " + str(out)))
+
+        self.button("Create local HTML report", inspect)
+        self.line("For optical measurements, film the PC and client at the same height. A display-to-display offset is different from button-to-screen latency.")
+        self.button("Physical test guide", lambda: self.guide(BASE / "client-fixture/docs/physical-lab.md"))
+        self.button("Open local timing and input targets", lambda: webbrowser.open(
+            (BASE / "client-fixture/server/lab.html").as_uri()))
+        self.button("Back", lambda: None if self.busy else self.setup())
+
+    def guide(self, path):
+        """Show instructions locally even without a Windows Markdown handler."""
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("Instructions unavailable", str(exc))
+            return
+        window = tk.Toplevel(self.window)
+        window.title(path.name)
+        from tkinter.scrolledtext import ScrolledText
+        body = ScrolledText(window, width=82, height=28, wrap="word", padx=18, pady=16, foreground="#15233c")
+        body.pack(fill="both", expand=True)
+        body.insert("1.0", content)
+        body.configure(state="disabled")
 
     def sender(self):
         if self.busy:
@@ -209,7 +341,7 @@ class Dashboard:
         self.screen("Inspect sender timing")
         self.line("Choose a completed WarpU trace with frames.csv, batches.csv and summary.csv. This measures software send calls on the PC.")
         self.line("No client latency, recovery or Wi-Fi performance can be inferred from these files alone.")
-        self.button("Trace instructions", lambda: os.startfile(BASE / "docs/warpu/telemetry.md"))
+        self.button("Trace instructions", lambda: self.guide(BASE / "docs/warpu/telemetry.md"))
 
         def analyze(simulate):
             if self.busy:
@@ -238,6 +370,7 @@ class Dashboard:
         if self.busy:
             return
         self.screen("Wii U decoder benchmark")
+        self.line("01    /    PREPARE THE SD CARD")
         self.line("Test local hardware before streaming. Stage the 13 verified clips in a new folder. Copy only the decoder folder to a matching WarpU installation.")
         tool = [str(PYTHON), "-B", str(HERE / "decoder_lab.py")]
 
@@ -259,8 +392,9 @@ class Dashboard:
                      lambda _: self.status.configure(text="Saved " + str(output)))
 
         self.button("Prepare clips", pack)
-        self.button("Read benchmark instructions", lambda: os.startfile(HERE / "decoder-lab.md"))
-        self.line("On Wii U turn Live off. Press Down, ZR, Plus from Home. Press X for all 28 cases. Repeat three times, then import the CSV files.")
+        self.button("Read benchmark instructions", lambda: self.guide(HERE / "decoder-lab.md"))
+        self.line("02    /    RUN ON THE CONSOLE")
+        self.line("Turn Live off on Wii U. From Home, press Down, ZR, then Plus.\nPress X for 28 cases. Repeat three times and import the CSV files.")
         self.button("Import measurements", report)
         self.button("Back", lambda: None if self.busy else self.setup())
 
@@ -421,6 +555,8 @@ class Dashboard:
                          values=["auto", "quality", "latency"]).pack(anchor="w")
             self.button("Suggest settings for the next trial", advice)
             self.button("Open results folder", lambda: os.startfile(self.root))
+            if (self.root.parent / "sweep.json").exists() and self.root.name == "01":
+                self.button("Continue to series 02", lambda: self.load(self.root.parent / "02"))
             self.button("New comparison", self.setup)
         else:
             self.line("Checking for repeated recordings and inconsistent settings…")

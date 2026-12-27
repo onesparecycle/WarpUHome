@@ -3,7 +3,7 @@ param([switch]$TestOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll /reference:System.Management.dll Home.cs Maintenance.cs PlayTest.cs SessionHealth.cs Profiles.cs
+& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll /reference:System.Management.dll Home.cs Maintenance.cs PlayTest.cs SessionHealth.cs Profiles.cs Recovery.cs GameLists.cs
 if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
 function Invoke-Checked([string]$File, [string]$Arguments) {
   $task = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
