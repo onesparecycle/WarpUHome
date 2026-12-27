@@ -362,7 +362,7 @@ internal sealed class GameLibrary : Form {
         using(var mutex=new System.Threading.Mutex(false,@"Local\WarpUHome.Library")) {
             try {
                 if(!mutex.WaitOne(0)) { MessageBox.Show("The game list is already open."); return 1; }
-            } catch(AbandonedMutexException) { /* The previous window closed unexpectedly. */ }
+            } catch(System.Threading.AbandonedMutexException) { /* The previous window closed unexpectedly. */ }
             try { Application.Run(new GameLibrary()); }
             finally { mutex.ReleaseMutex(); }
         }

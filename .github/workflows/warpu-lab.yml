@@ -25,6 +25,8 @@ jobs:
           sparse-checkout: |
             tools
             server
+            src/wiiu
+            samples/decoder
             docs
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -60,6 +62,11 @@ jobs:
             client-fixture/tools/optics.py
             client-fixture/tools/autolab.py
             client-fixture/tools/lab_target.py
+            client-fixture/tools/decoder_fixtures.py
+            client-fixture/tools/decoder_report.py
+            client-fixture/samples/decoder/*.wdb
+            client-fixture/src/wiiu/decoder_cases.inc
+            tools/warpu_lab/*.md
   session-zero:
     runs-on: windows-2025
     timeout-minutes: 5

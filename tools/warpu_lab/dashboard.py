@@ -199,7 +199,38 @@ class Dashboard:
         self.line("Select a folder with the two trusted GitHub downloads, build-Upstream-x64.zip and build-WarpUHome-x64.zip. Keep your session private.")
         self.button("Choose builds and prepare", self.prepare)
         self.button("Resume a local session", self.resume)
+        self.button("Wii U decoder benchmark", self.decoder)
         self.button("Read the test procedure", lambda: os.startfile(BASE / "docs/warpu/auto-lab.md"))
+
+    def decoder(self):
+        if self.busy:
+            return
+        self.screen("Wii U decoder benchmark")
+        self.line("Test local hardware before streaming. Stage the 13 verified clips in a new folder. Copy only the decoder folder to a matching WarpU installation.")
+        tool = [str(PYTHON), "-B", str(HERE / "decoder_lab.py")]
+
+        def pack():
+            folder = filedialog.askdirectory(title="Select a local parent folder")
+            if folder:
+                dest = Path(folder) / ("WarpU-SD-" + uuid.uuid4().hex[:8])
+                self.job("Verifying the clip table…", lambda: run_tool(tool + ["pack", str(dest)]),
+                         lambda _: os.startfile(dest))
+
+        def report():
+            files = filedialog.askopenfilenames(title="Choose one or three independent decoder CSVs",
+                                                filetypes=[("Decoder CSV", "*.csv")])
+            if not files:
+                return
+            output = Path(files[0]).parent / ("decoder-report-" + uuid.uuid4().hex[:8] + ".json")
+            self.job("Validating complete decoder runs…",
+                     lambda: run_tool(tool + ["report", *files, "--out", str(output)]),
+                     lambda _: self.status.configure(text="Saved " + str(output)))
+
+        self.button("Prepare clips", pack)
+        self.button("Read benchmark instructions", lambda: os.startfile(HERE / "decoder-lab.md"))
+        self.line("On Wii U turn Live off. Press Down, ZR, Plus from Home. Press X for all 28 cases. Repeat three times, then import the CSV files.")
+        self.button("Import measurements", report)
+        self.button("Back", lambda: None if self.busy else self.setup())
 
     def job(self, label, work, done):
         if self.busy:
