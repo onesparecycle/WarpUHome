@@ -1,5 +1,7 @@
 # WarpU Home · Windows 11
 
+[Windows 11 native setup and Doctor](native.md) · [Portable web setup](quick-start.md)
+
 The first target is a Windows 11 PC serving a Wii U and an Intel MacBook 12 on
 an ordinary home LAN. Preserve Moonlight compatibility. Start with hardware H.264.
 Keep the upstream capture, pairing, encryption and decoder paths as controls.
