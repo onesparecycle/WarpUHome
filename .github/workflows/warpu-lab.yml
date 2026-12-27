@@ -8,7 +8,8 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: ubuntu-latest
+    runs-on: windows-2025
+    timeout-minutes: 12
     env:
       WARPU_TOOLS: client-fixture/tools
     steps:
@@ -31,12 +32,23 @@ jobs:
       - run: |
           python -m pip install -r tools/warpu_lab/requirements.txt
           python -m unittest discover -s tools/warpu_lab -v
+      - name: Build and smoke-test the operator dashboard
+        shell: pwsh
+        run: |
+          Set-Content lab-source.txt $env:GITHUB_SHA -Encoding ascii
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 '/out:WarpU Lab.exe' /reference:System.Windows.Forms.dll tools\warpu_lab\Launcher.cs
+          if ($LASTEXITCODE) { throw 'Launcher compilation failed' }
+          $app = Start-Process -FilePath '.\WarpU Lab.exe' -ArgumentList '--smoke' -Wait -PassThru
+          if ($app.ExitCode) { throw 'Dashboard failed to start' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: WarpU-Auto-Lab
           if-no-files-found: error
           path: |
             LICENSE
+            WarpU Lab.exe
+            lab-source.txt
+            tools/warpu_lab/Launcher.cs
             docs/warpu/auto-lab.md
             tools/warpu_lab/*.py
             tools/warpu_lab/requirements.txt
