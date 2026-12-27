@@ -3,7 +3,7 @@ name: WarpU Home Windows comparison
 on:
   push:
     branches: [develop, 'lab/windows-*']
-    paths: ['docs/configuration.md', '.github/workflows/warpu-windows.yml', 'src/**', 'src_assets/**', 'tests/**', 'warpu/lan/**', 'cmake/**', 'CMakeLists.txt', 'third-party/**', '.github/workflows/ci-windows.yml', 'package*.json', 'uv.lock', 'pyproject.toml', '.gitmodules']
+    paths: ['packaging/warpu/**', 'docs/configuration.md', '.github/workflows/warpu-windows.yml', 'src/**', 'src_assets/**', 'tests/**', 'warpu/lan/**', 'cmake/**', 'CMakeLists.txt', 'third-party/**', '.github/workflows/ci-windows.yml', 'package*.json', 'uv.lock', 'pyproject.toml', '.gitmodules']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,12 +27,12 @@ jobs:
           cmake --build cmake-build-lan
           ctest --test-dir cmake-build-lan --output-on-failure
           npm ci
-          npx vitest run tests/web/Configuration.test.js
+          npx vitest run
           npm run build
   windows:
     uses: ./.github/workflows/ci-windows.yml
     with:
       warpu_baseline: c3b0557a244d398f4d3254bf086e66da9083f7ae
       release_commit: ${{ github.sha }}
-      release_version: '2026.1227.1'
+      release_version: '2026.1227.2'
       publish_release: ${{ 'false' }}

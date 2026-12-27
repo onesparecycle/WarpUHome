@@ -214,11 +214,37 @@ namespace platf {
     adapteraddrs_t adapter_addresses {nullptr};
     ULONG size = 0;
 
-    while (GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, adapter_addresses.get(), &size) == ERROR_BUFFER_OVERFLOW) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      auto result = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, adapter_addresses.get(), &size);
+      if (result == NO_ERROR) {
+        return adapter_addresses;
+      }
+      if (result != ERROR_BUFFER_OVERFLOW) {
+        break;
+      }
       adapter_addresses.reset((PIP_ADAPTER_ADDRESSES) malloc(size));
+      if (!adapter_addresses) {
+        break;
+      }
     }
+    return adapteraddrs_t {nullptr};
+  }
 
-    return adapter_addresses;
+  std::vector<std::string> streaming_ipv4_candidates() {
+    auto adapters = get_adapteraddrs();
+    std::set<std::string> addresses;
+    for (auto adapter = adapters.get(); adapter; adapter = adapter->Next) {
+      if (adapter->OperStatus != IfOperStatusUp || (adapter->IfType != IF_TYPE_ETHERNET_CSMACD && adapter->IfType != IF_TYPE_IEEE80211)) {
+        continue;
+      }
+      for (auto ip = adapter->FirstUnicastAddress; ip; ip = ip->Next) {
+        auto sa = ip->Address.lpSockaddr;
+        if (sa && sa->sa_family == AF_INET && ip->DadState == IpDadStatePreferred) {
+          addresses.insert(from_sockaddr(sa));
+        }
+      }
+    }
+    return {addresses.begin(), addresses.end()};
   }
 
   std::string get_mac_address(const std::string_view &address) {

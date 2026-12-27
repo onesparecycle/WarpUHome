@@ -446,6 +446,30 @@ jobs:
           path: packages/
           if-no-files-found: error
 
+      - name: Assemble standalone WarpU Home folder
+        if: matrix.name == 'WarpUHome-x64'
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath artifacts/Sunshine-WarpUHome-x64-lite.zip -DestinationPath unpacked
+          $exe = @(Get-ChildItem unpacked -Filter sunshine.exe -File -Recurse)
+          if ($exe.Count -ne 1) { throw 'Expected one Sunshine executable' }
+          $dir = $exe[0].Directory.FullName
+          Copy-Item packaging/warpu/Start-WarpU-Home.cmd $dir
+          Copy-Item LICENSE "$dir/WarpU-Home-LICENSE.txt"
+          Copy-Item artifacts/commit.txt "$dir/WarpU-Home-source.txt"
+          Add-Content "$dir/WarpU-Home-source.txt" "https://github.com/onesparecycle/WarpUHome/tree/${{ github.sha }}"
+          & "$dir/Start-WarpU-Home.cmd" --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $dir -Destination portable-home
+
+      - name: Upload ready-to-extract WarpU Home
+        if: matrix.name == 'WarpUHome-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WarpU-Home-Windows-x64
+          path: portable-home/
+          if-no-files-found: error
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

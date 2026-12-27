@@ -2,10 +2,11 @@
   <Navbar-Simple></Navbar-Simple>
   <Notification></Notification>
   <main id="content" class="container" role="main">
-    <h1 class="my-4">{{ $t('welcome.greeting') }}</h1>
+    <h1 class="my-4">WarpU Home</h1>
+    <p class="fw-semibold">{{ $t('setup.intro') }}</p>
     <p>{{ $t('welcome.create_creds') }}</p>
-    <div class="d-flex gap-4 align-items-start">
-      <div class="card">
+    <div class="d-flex flex-wrap gap-4 align-items-start">
+      <div class="card" style="max-width: 34rem">
         <div class="card-body">
           <div class="alert alert-warning">
             {{ $t('welcome.create_creds_alert') }}
@@ -14,7 +15,7 @@
             <div class="mb-3">
               <label for="usernameInput" class="form-label">{{ $t('_common.username') }}</label>
               <input type="text" class="form-control" id="usernameInput" autocomplete="username"
-                v-model="passwordData.newUsername" />
+                v-model="passwordData.newUsername" required />
             </div>
             <div class="mb-3">
               <label for="passwordInput" class="form-label">{{ $t('_common.password') }}</label>
@@ -28,7 +29,7 @@
             </div>
             <button type="submit" class="btn btn-primary" v-bind:disabled="loading">
               <log-in :size="18" class="icon"></log-in>
-              {{ $t('welcome.login') }}
+              {{ $t('setup.create') }}
             </button>
             <div class="alert alert-danger mt-3 mb-0" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
             <div class="alert alert-success mt-3 mb-0" v-if="success">
@@ -37,15 +38,12 @@
           </form>
         </div>
       </div>
-      <div>
-        <Resource-Card></Resource-Card>
-      </div>
+
     </div>
   </main>
 </template>
 
 <script>
-  import ResourceCard from './ResourceCard.vue'
   import { apiFetch } from './fetch_utils'
   import Notification from './Notification.vue'
   import NavbarSimple from './NavbarSimple.vue'
@@ -53,7 +51,6 @@
 
   export default {
     components: {
-      ResourceCard,
       Notification,
       NavbarSimple,
       LogIn,

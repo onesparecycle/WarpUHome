@@ -17,6 +17,12 @@
 
 namespace platf {
   /**
+   * @brief Enumerate preferred IPv4 addresses of active Ethernet and Wi-Fi adapters.
+   * @return Candidate addresses for manual client setup, possibly empty.
+   */
+  std::vector<std::string> streaming_ipv4_candidates();
+
+  /**
    * @brief Write status details to the log.
    *
    * @param prefix Text prefix used when formatting the message.

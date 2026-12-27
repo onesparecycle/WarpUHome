@@ -1484,7 +1484,8 @@ namespace confighttp {
   }
 
   /**
-   * @brief Get the list of paired clients.
+   * @brief Get paired clients and local discovery hints for the authenticated setup page.
+   * Windows reports LAN IPv4 candidates. Multiple adapters may be present.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    * The response is JSON serialized in the following format:
@@ -1515,6 +1516,16 @@ namespace confighttp {
 
     nlohmann::json output_tree;
     output_tree["named_certs"] = named_certs;
+    output_tree["host_name"] = config::nvhttp.sunshine_name;
+    output_tree["host_port"] = net::map_port(nvhttp::PORT_HTTP);
+    output_tree["lan_addresses"] = nlohmann::json::array();
+#ifdef _WIN32
+    for (const auto &candidate : platf::streaming_ipv4_candidates()) {
+      if (net::from_address(candidate) == net::LAN) {
+        output_tree["lan_addresses"].push_back(candidate);
+      }
+    }
+#endif
     output_tree["status"] = true;
     send_response(response, output_tree);
   }

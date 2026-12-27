@@ -1,9 +1,12 @@
 <template>
-  <Navbar></Navbar>
-  <div id="content" class="container">
-    <h1 class="my-4 text-center">{{ $t('pin.pin_pairing') }}</h1>
-    <form class="form d-flex flex-column align-items-center" id="form" @submit.prevent="submitPairing('POST')">
-      <div class="card flex-column d-flex p-4 mb-4">
+  <Navbar v-if="!embedded"></Navbar>
+  <div :id="embedded ? undefined : 'content'" :class="{ container: !embedded }">
+    <h1 v-if="!embedded" class="my-4 text-center">{{ $t('pin.pin_pairing') }}</h1>
+    <p v-if="embedded && !pendingPairings.length && !status" role="status" class="p-3 bg-body-tertiary rounded-3">
+      {{ $t('setup.wait') }}
+    </p>
+    <form v-else class="form d-flex flex-column align-items-center" id="form" @submit.prevent="submitPairing('POST')">
+      <div :class="embedded ? 'w-100 mb-2' : 'card flex-column d-flex p-4 mb-4'">
         <div class="input-group mt-2">
           <label for="pairing-input" class="visually-hidden">{{ $t('pin.select_pairing') }}</label>
           <span class="input-group-text">
@@ -32,7 +35,7 @@
           <span class="input-group-text">
             <hash :size="18" class="icon"></hash>
           </span>
-          <input v-model="pin" type="text" pattern="\d{4}" maxlength="4" inputmode="numeric" :placeholder="`${$t('navbar.pin')}`" id="pin-input" class="form-control" :disabled="submitting" required />
+          <input v-model="pin" type="text" pattern="\d{4}" maxlength="4" inputmode="numeric" :placeholder="`${$t('navbar.pin')}`" id="pin-input" autocomplete="one-time-code" class="form-control" :disabled="submitting" required />
         </div>
         <div class="input-group my-4">
           <label for="name-input" class="visually-hidden">{{ $t('pin.device_name') }}</label>
@@ -102,6 +105,8 @@
   }
 
   export default {
+    props: { embedded: Boolean, deviceName: String },
+    emits: ['submitted'],
     components: {
       Navbar,
       Forward,
@@ -113,7 +118,7 @@
     inject: ['i18n'],
     data() {
       return {
-        name: '',
+        name: this.deviceName || '',
         pendingPairings: [],
         pin: '',
         refreshId: 0,
@@ -123,6 +128,14 @@
         status: null,
         submitting: false,
       };
+    },
+    watch: {
+      deviceName(next, previous) {
+        if (!this.name || this.name === previous) this.name = next
+      },
+      selectedPairingId(next, previous) {
+        if (this.embedded && previous && next !== previous) this.pin = ''
+      },
     },
     mounted() {
       this.loadPendingPairings();
@@ -177,6 +190,7 @@
         // Polling can change the selection while the token request is in flight.
         const approve = method === 'POST';
         const pairingId = this.selectedPairingId;
+        const fingerprint = this.pendingPairings.find(p => p.id === pairingId)?.fingerprint
         const body = JSON.stringify(approve
           ? {pairing_id: pairingId, pin: this.pin, name: this.name}
           : {pairing_id: pairingId});
@@ -195,6 +209,10 @@
             if (approve) {
               this.pin = '';
               this.name = '';
+              if (this.embedded) {
+                this.$emit('submitted', fingerprint || '');
+                return;
+              }
             }
           } else {
             this.status = {type: 'danger', message: this.i18n.t(approve ? 'pin.pair_failure' : 'pin.cancel_failure')};

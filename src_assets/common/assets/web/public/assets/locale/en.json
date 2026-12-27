@@ -1,4 +1,37 @@
 {
+  "setup": {
+    "title": "Connect your first device",
+    "library": "Your devices",
+    "add": "Add a device",
+    "pc": "Choose this PC",
+    "manual": "Add manually on the same network",
+    "choose": "1. Open your streaming app",
+    "connect": "Open {app} on the same home network. Select {pc} and leave the four-digit PIN on screen.",
+    "missing": "Can’t find this PC?",
+    "help": "Add the PC manually using the address on your device’s subnet. Check that both devices are on the same home network, outside guest Wi-Fi. Allow Sunshine on private networks in Windows Firewall.",
+    "pin": "2. Enter the PIN here",
+    "wait": "Waiting for a request from your device…",
+    "verifying": "PIN sent. Waiting for the device to finish pairing…",
+    "expired": "Pairing could not be confirmed. Check the app on your device before trying again.",
+    "retry": "Try pairing again",
+    "paired": "Paired",
+    "confirmed": "{name} is paired. Choose Desktop on your device.",
+    "back": "Back to paired devices",
+    "last": "3. Start streaming",
+    "play": "Start streaming",
+    "desktop": "On your device, open Desktop to see this PC. Choose a game when you’re ready.",
+    "noDesktop": "Choose an available app on your device or add Desktop to this PC.",
+    "apps": "Manage apps",
+    "start": "Suggested client settings",
+    "tune": "Optional LAN tuning",
+    "diagnostics": "Troubleshooting",
+    "loading": "Reading host settings…",
+    "refresh": "Refresh",
+    "error": "Could not load this PC. Check Sunshine and reload the page.",
+    "intro": "Create a local login, pair your device, then open Desktop.",
+    "create": "Create local login",
+    "project": "Project and builds"
+  },
   "_common": {
     "all": "All",
     "apply": "Apply",
@@ -626,7 +659,7 @@
     "send": "Send",
     "unknown_address": "Unknown address",
     "unknown_device": "Unknown device",
-    "warning_msg": "Make sure you have access to the client you are pairing with. This software can give total control to your computer, so be careful!"
+    "warning_msg": "Pair only your own device. It can view and control this PC."
   },
   "resource_card": {
     "documentation": "Documentation",
@@ -812,8 +845,8 @@
   },
   "welcome": {
     "confirm_password": "Confirm password",
-    "create_creds": "Before Getting Started, we need you to make a new username and password for accessing the Web UI.",
-    "create_creds_alert": "The credentials below are needed to access Sunshine's Web UI. Keep them safe, since you will never see them again!",
+    "create_creds": "Choose a username and password for this PC. Your browser will ask for them once you save.",
+    "create_creds_alert": "Keep this password safe. Use the four-digit PIN shown by your streaming app to pair a device.",
     "greeting": "Welcome to Sunshine!",
     "login": "Login",
     "welcome_success": "This page will reload soon, your browser will ask you for the new credentials"

@@ -22,3 +22,5 @@ Keep the upstream capture, pairing, encryption and decoder paths as controls.
    input-to-photon delay. Compare three paired runs per mode. Reject profiles increasing
    tail latency without reducing visible stalls. Recheck unselected Moonlight clients.
 5. Present device choice and a one-click return to defaults. Keep packet tuning in diagnostics.
+
+- [First stream on Windows 11](quick-start.md)

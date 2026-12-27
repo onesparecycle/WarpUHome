@@ -92,9 +92,9 @@
     --color-text-muted: #adb5bd;
     --color-text-subtle: #6c757d;
 
-    --navbar-bg: linear-gradient(135deg, #ffc400 0%, #ff9d00 100%);
-    --navbar-text: #594400;
-    --navbar-text-muted: #7f6100;
+    --navbar-bg: #102944;
+    --navbar-text: #ffffff;
+    --navbar-text-muted: #d3e2ef;
 
     --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -1px rgba(0, 0, 0, 0.3);
@@ -522,9 +522,9 @@
     --color-text-muted: #6c757d;
     --color-text-subtle: #adb5bd;
 
-    --navbar-bg: linear-gradient(135deg, #ffc400 0%, #ff9d00 100%);
-    --navbar-text: #594400;
-    --navbar-text-muted: #7f6100;
+    --navbar-bg: #102944;
+    --navbar-text: #ffffff;
+    --navbar-text-muted: #d3e2ef;
 }
 
 /* Forest Theme - Green nature tones */
@@ -1156,6 +1156,7 @@ body {
 }
 
 .navbar-sunshine .navbar-brand {
+    color: var(--navbar-text);
     transition: transform var(--transition-fast);
 }
 

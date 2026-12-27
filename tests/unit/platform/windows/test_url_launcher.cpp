@@ -29,6 +29,20 @@
   #include <src/utility.h>
 
 /**
+ * @brief The manual setup list may be empty on offline Windows runners.
+ */
+TEST(WindowsSetupTest, ReturnsUniqueNumericIpv4Candidates) {
+  const auto candidates = platf::streaming_ipv4_candidates();
+  std::string previous;
+  for (const auto &candidate : candidates) {
+    EXPECT_LT(previous, candidate);
+    EXPECT_EQ(candidate.find_first_not_of("0123456789."), std::string::npos);
+    EXPECT_NE(candidate, "127.0.0.1");
+    previous = candidate;
+  }
+}
+
+/**
  * @brief Register an isolated URL handler that records requests instead of opening the user's browser.
  */
 class WindowsOpenUrlTest: public BaseTest {

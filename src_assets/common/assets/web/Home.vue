@@ -1,8 +1,10 @@
 <template>
   <Navbar></Navbar>
   <div id="content" class="container">
-    <h1 class="my-4">{{ $t('index.welcome') }}</h1>
-    <p>{{ $t('index.description') }}</p>
+    <template v-if="platform && platform !== 'windows'">
+      <h1 class="my-4">{{ $t('index.welcome') }}</h1>
+      <p>{{ $t('index.description') }}</p>
+    </template>
 
     <!-- Fatal Errors Alert -->
     <div class="alert alert-danger my-4" v-if="fancyLogs.some(x => x.level === 'Fatal')">
@@ -32,6 +34,9 @@
       </RouterLink>
     </div>
 
+    <QuickStart v-if="platform === 'windows'" />
+    <div v-if="configError" role="alert" class="alert alert-danger">{{ $t('setup.error') }}</div>
+
     <!-- Virtual gamepad broker status -->
     <div class="alert my-4" :class="virtualInputNotice.alertClass" v-if="virtualInputNotice">
       <div>
@@ -53,6 +58,11 @@
       </div>
     </div>
 
+    <p v-if="platform === 'windows' && version" class="small text-body-secondary">
+      WarpU Home · Sunshine {{ version.version }} ·
+      <a href="https://github.com/onesparecycle/WarpUHome" target="_blank" rel="noopener">{{ $t('setup.project') }}</a>
+    </p>
+    <template v-if="platform && platform !== 'windows'">
     <!-- Version -->
     <div class="card my-4">
       <div class="card-body" v-if="version">
@@ -125,11 +135,13 @@
     <div class="my-4">
       <Resource-Card :installed-version-not-stable="installedVersionNotStable"></Resource-Card>
     </div>
+    </template>
   </div>
 </template>
 
 <script>
   import { marked } from 'marked'
+  import QuickStart from './QuickStart.vue'
   import Navbar from './Navbar.vue'
   import ResourceCard from './ResourceCard.vue'
   import SunshineVersion from './sunshine_version'
@@ -159,6 +171,7 @@
   export default {
     components: {
       Navbar,
+      QuickStart,
       ResourceCard,
       AlertCircle,
       AlertTriangle,
@@ -173,6 +186,7 @@
     data() {
       return {
         version: null,
+        configError: false,
         githubVersion: null,
         notifyPreReleases: false,
         preReleaseVersion: null,
@@ -201,12 +215,13 @@
         } catch (e) {
           console.error('Failed to fetch permission status:', e);
         }
-        console.log("Version: ", this.version.version)
-        this.githubVersion = new SunshineVersion(await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases/latest").then((r) => r.json()), null);
-        console.log("GitHub Version: ", this.githubVersion.version)
-        this.preReleaseVersion = new SunshineVersion((await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases").then((r) => r.json())).find(release => release.prerelease), null);
-        console.log("Pre-Release Version: ", this.preReleaseVersion.version)
-
+        if (this.platform !== 'windows') {
+          console.log("Version: ", this.version.version)
+          this.githubVersion = new SunshineVersion(await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases/latest").then((r) => r.json()), null);
+          console.log("GitHub Version: ", this.githubVersion.version)
+          this.preReleaseVersion = new SunshineVersion((await fetch("https://api.github.com/repos/SunshineStream/Sunshine/releases").then((r) => r.json())).find(release => release.prerelease), null);
+          console.log("Pre-Release Version: ", this.preReleaseVersion.version)
+        }
         if (this.gamepadsEnabled && (this.platform === 'windows' || this.platform === 'macos')) {
           try {
             const virtualInputStatus = await fetch("./api/virtual-input/status").then((r) => r.json());
@@ -224,6 +239,7 @@
           }
         }
       } catch (e) {
+        this.configError = !this.platform;
         console.error(e);
       }
       try {
