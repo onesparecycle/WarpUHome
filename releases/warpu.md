@@ -1,22 +1,29 @@
-## WarpU Home for Windows 11 x64
+## WarpU Home RC2 · Windows 11 x64
 
-**Start with WarpU-Home-Setup-x64.exe.** Close other Sunshine instances, install, and leave Start WarpU Home selected. Doctor checks the PC. Select the host in WarpU or Moonlight, verify the request, enter the four-digit PIN shown on the client and open Desktop. If discovery fails, use the PC address displayed by WarpU Home.
+**[Download the Windows installer](https://github.com/onesparecycle/WarpUHome/releases/download/warpu-v2026.1228.1-rc.2/WarpU-Home-Setup-x64.exe)**
 
-- Native pairing without a browser or separate web password. Revoke a single device or hide to the tray. Login startup is optional and per Windows user.
-- Private subnet firewall rules. Native UPnP disabled. No Windows service or automatic driver installation. The optional archived ViGEmBus installer is bundled.
-- LAN pacing is experimental and off by default. Choose one private client IPv4 address. Reset and restart returns to standard timing. Changing timing interrupts active streams.
-- Start with H.264 at 60 FPS. Try 854×480 at 3.5 Mbps for Wii U GamePad or 1280×720 at 7 Mbps for MacBook 12.
+Close any running WarpU Home or Sunshine first. Keep your local profile when upgrading RC1. Launch WarpU Home at the end of setup. This build is unsigned. Verify the download against SHA256SUMS.
 
-**Preview limits** — unsigned Windows binaries. No hardware latency, three-minute onboarding or compatibility guarantee. A paired device can view and control your active desktop. Session 0 experiments are lab-only.
+1. Choose Wii U or MacBook 12 while Doctor checks the PC. Open WarpU on Wii U or connect your gamepad (for example DualShock 4) to the Mac and open Moonlight.
+2. Select your PC. If needed, enter the suggested private LAN address. Check the incoming request and type the four-digit client PIN on the PC. Only pair your own device. It can view and control this desktop.
+3. Start Desktop or Steam Big Picture on your client. Test sound and controller input. Try H.264 at 60 FPS, 854×480 at 3.5 Mbps for GamePad or 1280×720 at 7 Mbps for MacBook.
 
-**Portable** is the separate browser-based build for advanced setup. Extract it fully and run Start-WarpU-Home.cmd. Do not run both editions together. **Auto Lab** is an optional test toolkit.
+### Changes since RC1
+
+- Gaming presets for Wii U and MacBook 12, remembered after successful pairing. Suggestions leave client settings and controller mapping under your control.
+- Doctor checks screen access, H.264 probing, audio loopback, temporary virtual gamepad creation, private adapters, local listeners and firewall settings. Windows may briefly show a controller. Optional archived ViGEmBus setup requires confirmation.
+- Live client status and host video frame counter. The target FPS and bitrate are negotiated parameters. The timer measures the first observed host video submission, including the installer interval when started from setup. It cannot measure display time on a client.
+- Pairing changes require a successful state write. Recovery of a damaged native pairing file needs confirmation. Up to two automatic host restarts in two minutes. Reconnect on the client after an interruption.
+- No web account for the installed edition. The portable ZIP uses the web UI and a separate configuration. Experimental LAN pacing stays off by default.
 
 ## Быстрый старт
 
-Скачайте **WarpU-Home-Setup-x64.exe**. Закройте Sunshine, установите WarpU Home и дождитесь проверки Doctor. Выберите ПК на клиенте, проверьте адрес запроса, введите в окне на ПК четыре цифры с экрана клиента и откройте Desktop. Если ПК не найден, добавьте его по адресу из окна WarpU Home.
+**Скачайте только [WarpU-Home-Setup-x64.exe](https://github.com/onesparecycle/WarpUHome/releases/download/warpu-v2026.1228.1-rc.2/WarpU-Home-Setup-x64.exe)**. Закройте предыдущий хост. При обновлении с RC1 сохраните профиль Windows. Сборка не подписана.
 
-Это неподписанная тестовая сборка. Сопряжённое устройство получает доступ к текущему рабочему столу. Автозапуск после входа и экспериментальный pacing включаются отдельно. Смена профиля прерывает стриминг. Установщик и portable используют отдельные настройки.
+Пока Doctor проверяет ПК, откройте WarpU на Wii U. Для MacBook 12 выберите его в окне на ПК, подключите геймпад, например DS4, к Mac и откройте Moonlight. Выберите ПК на клиенте, сверьте запрос и введите четыре цифры на ПК. Запустите Desktop или Steam Big Picture, проверьте звук и управление.
 
-## Source and verification
+Оба варианта рассчитаны на игру с контроллером. Виртуальный контроллер на ПК проверяется отдельно от физического устройства. Цель в три минуты до кадра на клиенте требует проверки на реальном железе. Окно показывает время до обнаружения отправки видео на ПК.
 
-Compare Get-FileHash .\\WarpU-Home-Setup-x64.exe -Algorithm SHA256 with SHA256SUMS. The project source archive includes the Windows build workflow, dependency pins, patches and common build module. The dependency archive includes the codec build recipes and selected source trees. See SOURCE-REVISIONS.txt, the packaged MSYS2 inventory and notices. Based on Sunshine, GPLv3. Independent LAN module under MIT.
+### Source and verification
+
+Compare `Get-FileHash .\WarpU-Home-Setup-x64.exe -Algorithm SHA256` with SHA256SUMS. Source and dependency archives include the host, common submodule, build scripts, pins and selected dependency trees. See SOURCE-REVISIONS.txt, COMPONENTS.csv and packaged notices. Based on Sunshine, GPLv3. Independent LAN module under MIT.
