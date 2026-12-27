@@ -9,7 +9,7 @@ New-Item $root -ItemType Directory | Out-Null
 try {
     & clang.exe -O2 -std=c11 -D_USE_MATH_DEFINES "-I$fixture" "$PSScriptRoot/worker.c" "$fixture/libretro-test.c" -o "$root/worker.exe"
     if($LASTEXITCODE) { throw 'Worker build failed' }
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /platform:x64 /reference:System.ServiceProcess.dll "/out:$root/probe.exe" "$PSScriptRoot/Probe.cs"
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /platform:x64 /reference:System.ServiceProcess.dll "/out:$root\probe.exe" "$PSScriptRoot\Probe.cs"
     if($LASTEXITCODE) { throw 'Service build failed' }
     New-Item "$root/results" -ItemType Directory | Out-Null
     icacls.exe "$root/results" /grant '*S-1-5-19:(OI)(CI)M'
