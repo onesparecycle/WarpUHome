@@ -12,6 +12,20 @@ internal sealed partial class Home {
         Application.DoEvents();
         using(var image=new Bitmap(Width,Height)) {
             DrawToBitmap(image,new Rectangle(0,0,Width,Height));
+            // WinForms DrawToBitmap paints overlapping children in reverse z-order.
+            // Composite visible controls from back to front in their actual bounds.
+            using(var g=Graphics.FromImage(image)) {
+                Point origin=PointToScreen(Point.Empty);
+                foreach(var c in Controls.Cast<Control>().Reverse().Where(x=>x.Visible)) {
+                    using(var layer=new Bitmap(c.Width,c.Height)) {
+                        c.DrawToBitmap(layer,new Rectangle(Point.Empty,c.Size));
+                        g.DrawImageUnscaled(layer,origin.X-Left+c.Left,origin.Y-Top+c.Top);
+                    }
+                }
+            }
+            if(pair.Visible && (!live.Visible || GetChildAtPoint(live.Location)!=live ||
+                (hint.Visible && GetChildAtPoint(hint.Location)!=hint)))
+                throw new Exception("Status or setup hints obscured");
             image.Save("preview/"+name+".png",System.Drawing.Imaging.ImageFormat.Png);
         }
         foreach(var c in Controls.Cast<Control>().Concat(pair.Controls.Cast<Control>()).Concat(doctor.Controls.Cast<Control>())) {
