@@ -37,14 +37,14 @@ Copy-Item ../../../warpu/lan/LICENSE "$payload/notices/WarpU-LAN-MIT"
 Copy-Item ../../../package-lock.cmake "$payload/notices/package-lock.cmake"
 Copy-Item WarpUHome.exe $payload
 $driver = "$payload\ViGEmBus.exe"
-Invoke-WebRequest -Uri 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe' -OutFile $driver
+Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 -Uri 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe' -OutFile $driver
 if ((Get-FileHash $driver).Hash -ne '89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a') { throw 'Unexpected ViGEmBus hash' }
 $signature = Get-AuthenticodeSignature $driver
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Nefarius Software Solutions') { throw 'Driver signature verification failed' }
-Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/nefarius/ViGEmBus/d986e1d93708ec9b11049542fa6027272cce716c/LICENSE' -OutFile "$payload\ViGEmBus-LICENSE.txt"
-if ((Get-FileHash "$payload\ViGEmBus-LICENSE.txt").Hash -ne '3959f6ca50466675190590dfd024585744b6456ae7d39a3222e6550d62882586') { throw 'Driver license mismatch' }
+# nefarius/ViGEmBus d986e1d93708ec9b11049542fa6027272cce716c/LICENSE
+if ((Get-FileHash "$payload\notices\ViGEmBus-BSD").Hash -ne '3959f6ca50466675190590dfd024585744b6456ae7d39a3222e6550d62882586') { throw 'Driver license mismatch' }
 $kit = Join-Path $env:RUNNER_TEMP 'inno-kit.exe'
-Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $kit
+Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $kit
 if ((Get-FileHash $kit).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Compiler hash mismatch' }
 $compilerDir=Join-Path $env:RUNNER_TEMP 'inno'
 Invoke-Checked $kit ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $compilerDir + '"')

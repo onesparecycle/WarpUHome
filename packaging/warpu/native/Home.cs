@@ -193,7 +193,7 @@ internal sealed class Home : Form {
         trayReady=true;
     }
     void ToTray() {
-        if(!trayReady || stopping) return;
+        if(!trayReady || stopping || asking) return;
         pin.Clear();
         Hide();
         timer.Interval=4000;
@@ -226,7 +226,7 @@ internal sealed class Home : Form {
     }
     async Task Revoke() {
         int i=paired.SelectedIndex;
-        if(asking || busy || stopping || i<0 || i>=pairedIds.Length) return;
+        if(asking || busy || stopping || repairing || i<0 || i>=pairedIds.Length) return;
         string id=pairedIds[i];
         asking=true;
         try {
@@ -430,7 +430,7 @@ internal sealed class Home : Form {
         finally { busy=false; ValidatePin(); }
     }
     async Task Approve() {
-        if(busy || !send.Enabled || pending.SelectedIndex<0 || pending.SelectedIndex>=ids.Length) return;
+        if(busy || asking || stopping || !send.Enabled || pending.SelectedIndex<0 || pending.SelectedIndex>=ids.Length) return;
         busy=true; send.Enabled=false; pending.Enabled=false;
         var request=new { id=ids[pending.SelectedIndex], pin=pin.Text, name=nameBox.Text.Trim() };
         pin.Clear(); result.Text="Waiting for your device to finish pairing…";
@@ -453,7 +453,7 @@ internal sealed class Home : Form {
         } finally { old.Dispose(); host=null; }
     }
     async Task Restart() {
-        if(stopping || busy || repairing) return;
+        if(stopping || busy || repairing || asking) return;
         stopping=true; check.Enabled=false; started=false; skip.Visible=false;
         heading.Text="Checking this PC…"; detail.Text="Restarting the local host.";
         try {
