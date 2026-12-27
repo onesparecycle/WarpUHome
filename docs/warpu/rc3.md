@@ -1,5 +1,7 @@
 # WarpU Home 1.0 RC3 · Living Room
 
+[Implementation, build evidence and hardware procedure](rc3-evidence.md) · [Joint client and host protocol](tv.md)
+
 Windows 11 x64 first. The PC runs games. Both Wii U and Intel MacBook 12 are gamepad clients. Retain the stock Moonlight path for iPhone, Apple TV and Android. The installed UI must work without a browser account. GPL host, separate MIT components only where independent.
 
 This is the scope ledger. Boxes indicate accepted outcomes, not code presence. Attach a Windows Actions run, test evidence and hardware results where applicable before checking off a row. Each implementation stage gets a develop commit, Windows comparison, native tests, UI previews and Auto Lab. Keep main stable and upstream unmodified. Keep experiments off until measured. Do not tag RC3 on CI alone.

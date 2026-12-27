@@ -27,4 +27,4 @@ Keep the upstream capture, pairing, encryption and decoder paths as controls.
 
 - [First stream on Windows 11](quick-start.md)
 
-[RC3 scope and acceptance ledger](rc3.md)
+[RC3 scope and acceptance ledger](rc3.md) · [Builds and remaining checks](rc3-evidence.md) · [Wii U + Home](tv.md)
