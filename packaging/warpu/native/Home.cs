@@ -1173,7 +1173,10 @@ internal sealed class Home : Form {
             if(args.Length==1 && args[0]=="--remove-firewall") return ConfigureFirewall(true);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if(args.Length==1 && args[0]=="--test") return CheckLogic();
+            if(args.Length==1 && args[0]=="--test") {
+                try { return CheckLogic(); }
+                catch(Exception failure) { Console.Error.WriteLine(failure.ToString()); return 1; }
+            }
             bool background=args.Length==1 && args[0]=="--background";
             int seconds=0;
             if(!background && args.Length!=0) {
