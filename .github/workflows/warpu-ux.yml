@@ -1,0 +1,36 @@
+---
+name: WarpU Home UI preview
+on:
+  push:
+    branches: [develop]
+    paths: ['tools/warpu_ux/**', 'packaging/warpu/native/Home.cs', '.github/workflows/warpu-ux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Render the actual controls without launching a host
+        shell: pwsh
+        run: |
+          $code=Get-Content -Raw packaging/warpu/native/Home.cs
+          $code=$code.Replace('sealed class Home','sealed partial class Home').Replace('static int Main(string[] args)','static int DesktopMain(string[] args)')
+          $start=$code.IndexOf('Shown += async')
+          $end=$code.IndexOf('Resize += delegate',$start)
+          if ($start -lt 0 -or $end -lt $start) { throw 'Preview startup hook changed' }
+          $code=$code.Remove($start,$end-$start).Replace('Safe(Environment.UserName)','"Player"')
+          Set-Content Home.cs $code -Encoding utf8
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /codepage:65001 /out:preview.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll Home.cs tools\warpu_ux\Preview.cs
+          if ($LASTEXITCODE) { throw 'Preview compile failed' }
+          ./preview.exe
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WarpU-Home-UI
+          path: preview/*.png
+          if-no-files-found: error
