@@ -2217,6 +2217,55 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### warpu_pacing
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Experimentally spread H.264 video packets across a short interval on a home LAN.
+            Choose 0 for normal Sunshine behavior, 1 for Wii U or 2 for Intel MacBook 12.
+            Set warpu_peer and reconnect. Unsupported modes, frames spanning multiple FEC
+            blocks and frames with a backlog retain normal scheduling.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            0
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            warpu_pacing = 1
+            @endcode</td>
+    </tr>
+</table>
+
+### warpu_peer
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Numeric LAN address of the video receiver selected for warpu_pacing.
+            Use the exact address seen by the host. A DHCP reservation prevents a
+            different device from inheriting this profile. Leave empty to disable it.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">Empty</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            warpu_peer = 192.168.1.25
+            @endcode</td>
+    </tr>
+</table>
+
 ### packetsize
 
 <table>
