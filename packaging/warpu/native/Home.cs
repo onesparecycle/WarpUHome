@@ -437,11 +437,14 @@ internal sealed class Home : Form {
     }
     static string Playback(Map s,bool compact) {
         if(!s.ContainsKey("feedback_window") || Convert.ToInt64(s["feedback_window"])==0) return "";
-        if(Convert.ToInt64(s["telemetry_lost"])!=0)
+        if(!s.ContainsKey("telemetry_lost") || Convert.ToInt64(s["telemetry_lost"])!=0)
             return compact?"  ·  Incomplete Wii U data":"\r\nWii U measurement incomplete. Some samples were lost.";
-        string decode=Convert.ToInt64(s["decoded"])==0?"unavailable":(Convert.ToDouble(s["decode_p95_us"])/1000).ToString("0.0")+" ms";
+        if(!s.ContainsKey("client_fps")) return "";
         string fps="Wii U   "+s["client_fps"]+" FPS";
         if(compact) return "  ·  "+fps;
+        string[] fields={"decoded","decode_p95_us","queue_us","audio_peak_ms","assembly_us","draw_us","sample_ms","client_drops","decoder_errors"};
+        if(!fields.All(s.ContainsKey)) return "\r\n"+fps+"   ·   Detailed measurements unavailable";
+        string decode=Convert.ToInt64(s["decoded"])==0?"unavailable":(Convert.ToDouble(s["decode_p95_us"])/1000).ToString("0.0")+" ms";
         return "\r\n\r\n"+fps+"   ·   "+s["sample_ms"]+" ms sample"+
             "\r\nDecode p95   "+decode+"    ·    Queue   "+(Convert.ToDouble(s["queue_us"])/1000).ToString("0.0")+" ms"+
             "\r\nAssembly   "+(Convert.ToDouble(s["assembly_us"])/1000).ToString("0.0")+" ms    ·    Draw   "+(Convert.ToDouble(s["draw_us"])/1000).ToString("0.0")+" ms"+
@@ -1100,6 +1103,7 @@ internal sealed class Home : Form {
         if(Playback(sample,true)!="") return 71;
         sample["feedback_window"]=1;
         if(!Playback(sample,true).Contains("59 FPS")) return 72;
+        if(!Playback(sample,false).Contains("unavailable")) return 74;
         sample["telemetry_lost"]=1;
         if(Playback(sample,true).Contains("FPS")) return 73;
         Profiles.SelfTest();
