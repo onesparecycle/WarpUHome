@@ -1,0 +1,127 @@
+"""Assemble only the outputs of two successful, matching WarpU runs."""
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import zipfile
+
+OUT = Path("out")
+REPO = "onesparecycle/WarpUHome"
+
+
+def check(ok, message):
+    """Stop before publication when provenance is incomplete."""
+    if not ok:
+        raise ValueError(message)
+
+
+def validate(spec, branch):
+    """Keep release candidates on develop and stable deliveries on main."""
+    m = re.fullmatch(r"warpu-v(20[0-9]{2}\.[0-9]{4}\.[0-9]+)(-rc\.[1-9][0-9]*)?", spec["tag"])
+    check(m and branch == ("develop" if m[2] else "main"), "Incorrect tag or branch")
+    check(re.fullmatch("[0-9a-f]{40}", spec["source"]), "Expected full commit")
+    for key in ("windows", "lab"):
+        check(type(spec[key]) is int and spec[key] > 0, "Invalid run")
+    return m[1]
+
+
+def api(path):
+    """Read the fixed fork using the job's read-only token."""
+    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"]))
+
+
+def verify_run(run, source, workflow):
+    """Reject forks, PR builds, other revisions and other workflow files."""
+    check(run["event"] in ("push", "workflow_dispatch") and
+          run["head_repository"]["full_name"] == REPO and
+          run["head_branch"] in ("develop", "main") and
+          run["head_sha"] == source and run["path"] == f".github/workflows/warpu-{workflow}.yml",
+          "Run provenance mismatch")
+
+
+def wait_for_run(number, source, workflow, required):
+    """Wait for the independent Windows and lab checks before granting write access."""
+    base = f"actions/runs/{number}"
+    for _ in range(120):
+        run = api(base)
+        verify_run(run, source, workflow)
+        if run["status"] == "completed":
+            check(run["conclusion"] == "success", f"Failed run {number}")
+            jobs = api(base + "/jobs?per_page=100")["jobs"]
+            successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
+            check(required <= successful, f"Missing checks {required - successful}")
+            return api(base + "/artifacts?per_page=100")["artifacts"]
+        time.sleep(30)
+    raise TimeoutError(number)
+
+
+def sha(path):
+    """Compute a digest without buffering the installer in memory."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def download(artifacts, name, target, source):
+    """Preserve the exact zip and check the GitHub Actions artifact digest."""
+    item, = [a for a in artifacts if a["name"] == name and not a["expired"]]
+    check(item["workflow_run"]["head_sha"] == source, name)
+    with target.open("wb") as stream:
+        subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],
+                       stdout=stream, check=True)
+    check("sha256:" + sha(target) == item["digest"], name)
+    with zipfile.ZipFile(target) as archive:
+        check(archive.testzip() is None, name)
+        return archive.namelist()
+
+
+def main():
+    """Package verified binaries and source into a flat release directory."""
+    spec = json.loads(Path("releases/warpu.json").read_text())
+    version = validate(spec, os.environ["GITHUB_REF_NAME"])
+    source = spec["source"]
+    subprocess.run(["git", "merge-base", "--is-ancestor", source, "HEAD"], check=True)
+    setup = subprocess.check_output(["git", "show", source + ":packaging/warpu/native/Setup.iss"], text=True)
+    check("AppVersion=" + version in setup.splitlines(), "Version mismatch")
+    subprocess.run(["bash", "tools/warpu_release/sources.sh"], env=dict(os.environ, SOURCE=source), check=True)
+    lab = wait_for_run(spec["lab"], source, "lab", {"compare", "session-zero"})
+    files = download(lab, "WarpU-Auto-Lab", OUT / "WarpU-Auto-Lab.zip", source)
+    check("LICENSE" in files and "client-fixture/LICENSE" in files, "Lab notices missing")
+    windows = wait_for_run(spec["windows"], source, "windows", {
+        "doctor", "checks", "windows / WarpUHome-x64", "windows / Upstream-x64", "setup"})
+    portable = OUT / "WarpU-Home-Portable-x64.zip"
+    files = download(windows, "WarpU-Home-Windows-x64", portable, source)
+    check({"sunshine.exe", "Start-WarpU-Home.cmd", "WarpU-Home-LICENSE.txt",
+           "msys2-packages.txt", "notices/WarpU-LAN-MIT"} <= set(files), "Incomplete portable")
+    check(not any(re.search(r"(?i)\.(sys|inf|cat|msi)$|(?:virtualhid|broker)[^/]*\.exe$", f)
+                  for f in files), "Review unexpected portable driver")
+    with zipfile.ZipFile(portable) as z:
+        check(z.read("WarpU-Home-version.txt").decode().strip() == version, "Portable version")
+        check(z.read("WarpU-Home-source.txt").decode("utf-8-sig").splitlines()[0] == source, "Commit")
+        binary_hash = hashlib.sha256(z.read("sunshine.exe")).hexdigest()
+    exe = "WarpU-Home-Setup-x64.exe"
+    installer = Path("setup.zip")
+    download(windows, "WarpU-Home-Setup-x64", installer, source)
+    with zipfile.ZipFile(installer) as z:
+        for name in (exe, "COMPONENTS.csv"):
+            (OUT / name).write_bytes(z.read(name))
+        check(z.read("SHA256SUMS").decode().split() == [sha(OUT / exe).upper(), exe], "Setup integrity")
+    with (OUT / "COMPONENTS.csv").open(encoding="utf-8-sig") as f:
+        inventory = {row["Path"]: row["SHA256"].lower() for row in csv.DictReader(f)}
+    check(inventory["WarpUHost.exe"] == binary_hash and "WarpUHome.exe" in inventory, "Host mismatch")
+    check(not any(f.lower().endswith("sunshinesvc.exe") for f in inventory), "Unwanted service")
+    base = f"https://github.com/{REPO}"
+    notes = Path("releases/warpu.md").read_text()
+    notes += f"\n[Build]({base}/actions/runs/{spec['windows']}) · [Auto Lab]({base}/actions/runs/{spec['lab']})"
+    notes += f" · [Source]({base}/tree/{source}) · [Инструкция]({base}/blob/{source}/docs/warpu/native.md)\n"
+    (OUT / "Release-notes.md").write_text(notes)
+    (OUT / "build.json").write_text(json.dumps(spec, indent=2) + "\n")
+    sums = "".join(f"{sha(p)}  {p.name}\n" for p in sorted(OUT.iterdir()) if p.name != "SHA256SUMS")
+    (OUT / "SHA256SUMS").write_text(sums)
+
+
+if __name__ == "__main__":
+    main()
