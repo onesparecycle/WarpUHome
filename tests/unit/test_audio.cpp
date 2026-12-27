@@ -59,6 +59,28 @@ TEST(AudioLayoutTest, CustomMappingRemainsContiguousAndUsesAllEightChannels) {
   EXPECT_EQ(stream_configs[HIGH_SURROUND71].channelCount, 8);
 }
 
+/** @brief Report requested stream parameters and exclude private session credentials. */
+TEST(AudioPacketSessionTest, LocalStreamStatus) {
+  stream::config_t settings {};
+  settings.monitor.width = 854;
+  settings.monitor.height = 480;
+  settings.monitor.framerate = 60;
+  settings.monitor.bitrate = 3500;
+  rtsp_stream::launch_session_t launch {};
+  launch.gcm_key.resize(16);
+  launch.iv.resize(16);
+  launch.client_name = "Wii U";
+  launch.client_cert = "private-fixture";
+  auto session = stream::session::alloc(settings, launch);
+  ASSERT_TRUE(session);
+  const auto status = stream::session::status(*session);
+  EXPECT_EQ(status.at("width"), 854);
+  EXPECT_EQ(status.at("fps"), 60);
+  EXPECT_EQ(status.at("name"), "Wii U");
+  EXPECT_EQ(status.at("frames"), 0);
+  EXPECT_EQ(status.dump().find("private-fixture"), std::string::npos);
+}
+
 TEST(AudioPacketSessionTest, EncoderPreservesTheReceivingSession) {
   stream::config_t stream_config {};
   rtsp_stream::launch_session_t launch_session {};

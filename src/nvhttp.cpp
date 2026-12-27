@@ -42,6 +42,9 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+#ifdef _WIN32
+  #include "platform/windows/misc.h"
+#endif
 
 using namespace std::literals;
 
@@ -356,7 +359,12 @@ namespace nvhttp {
   bool save_state() {
     pt::ptree root;
 
-    if (fs::exists(config::nvhttp.file_state)) {
+    std::error_code state_error;
+    const bool existing = fs::exists(config::nvhttp.file_state, state_error);
+    if (state_error) {
+      return false;
+    }
+    if (existing) {
       try {
         pt::read_json(config::nvhttp.file_state, root);
       } catch (std::exception &e) {
@@ -382,9 +390,37 @@ namespace nvhttp {
     }
     root.add_child("root.named_devices"s, named_cert_nodes);
 
+    const fs::path file {config::nvhttp.file_state};
+    const fs::path staged {file.string() + "." + uuid_util::uuid_t::generate().string() + ".tmp"};
     try {
-      pt::write_json(config::nvhttp.file_state, root);
-    } catch (std::exception &e) {
+      if (existing) {
+        fs::copy_file(file, staged);
+      }
+      std::ofstream out;
+      out.exceptions(std::ios::failbit | std::ios::badbit);
+      out.open(staged, std::ios::trunc);
+      pt::write_json(out, root);
+      out.close();
+#ifdef _WIN32
+      // An older recovery image must never outlive a committed revocation.
+      const bool mirror = platf::is_home_host();
+      const fs::path backup {file.string() + ".recovery"};
+      if (mirror) {
+        fs::remove(backup);
+      }
+      if (!MoveFileExW(staged.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(staged, state_error);
+        BOOST_LOG(error) << "Cannot commit pairing state"sv;
+        return false;
+      }
+      if (mirror && !fs::copy_file(file, backup, state_error)) {
+        BOOST_LOG(warning) << "Cannot refresh local pairing recovery copy"sv;
+      }
+#else
+      fs::rename(staged, file);
+#endif
+    } catch (const std::exception &e) {
+      fs::remove(staged, state_error);
       BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
       return false;
     }
@@ -553,16 +589,17 @@ namespace nvhttp {
     const auto uuid = named_cert.uuid;
 
     std::lock_guard lock {client_auth_mutex()};
+    auto previous = client_root;
     std::erase_if(client_root.named_devices, [&certificate](const named_cert_t &existing_client) {
       auto existing_certificate = crypto::x509(existing_client.cert);
       return existing_certificate && X509_cmp(existing_certificate.get(), certificate.get()) == 0;
     });
     client_root.named_devices.emplace_back(std::move(named_cert));
-    rebuild_client_cert_chain();
-
-    if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
-      save_state();
+    if (!config::sunshine.flags[config::flag::FRESH_STATE] && !save_state()) {
+      client_root = std::move(previous);
+      return {};
     }
+    rebuild_client_cert_chain();
     return uuid;
   }
 
@@ -1921,6 +1958,7 @@ namespace nvhttp {
 
   bool unpair_client(const std::string_view uuid) {
     std::lock_guard lock {client_auth_mutex()};
+    auto previous = client_root;
     bool removed = false;
     for (auto it = client_root.named_devices.begin(); it != client_root.named_devices.end();) {
       if ((*it).uuid == uuid) {
@@ -1931,17 +1969,25 @@ namespace nvhttp {
       }
     }
 
+    if (!removed || (!config::sunshine.flags[config::flag::FRESH_STATE] && !save_state())) {
+      client_root = std::move(previous);
+      return false;
+    }
     rebuild_client_cert_chain();
-    return removed && save_state();
+    return true;
   }
 
   bool set_client_enabled(const std::string_view uuid, bool enabled) {
     std::lock_guard lock {client_auth_mutex()};
     for (auto &named_cert : client_root.named_devices) {
       if (named_cert.uuid == uuid) {
+        const bool previous = named_cert.enabled;
         named_cert.enabled = enabled;
+        if (!config::sunshine.flags[config::flag::FRESH_STATE] && !save_state()) {
+          named_cert.enabled = previous;
+          return false;
+        }
         rebuild_client_cert_chain();
-        save_state();
         return true;
       }
     }

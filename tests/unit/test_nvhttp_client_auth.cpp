@@ -219,3 +219,23 @@ TEST_F(ClientAuthorizationTest, ConcurrentStateChangesRemainConsistent) {
   ASSERT_TRUE(nvhttp::set_client_enabled(uuid, false));
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
 }
+
+/** @brief A failed transaction must leave both the old trust store and file usable. */
+TEST_F(ClientAuthorizationTest, RejectsUndurablePairingChanges) {
+  const auto a = test_utils::certificates::generate_ca_credentials();
+  const auto b = crypto::gen_creds("Other device", 2048);
+  const auto id = nvhttp::test_support::add_client("GamePad", a.x509, true);
+  ASSERT_FALSE(id.empty());
+  const auto file = config::nvhttp.file_state;
+  config::nvhttp.file_state = file + "/unwritable";
+  EXPECT_TRUE(nvhttp::test_support::add_client("MacBook", b.x509, true).empty());
+  EXPECT_FALSE(nvhttp::unpair_client(id));
+  EXPECT_FALSE(nvhttp::set_client_enabled(id, false));
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(a.x509));
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(b.x509));
+  config::nvhttp.file_state = file;
+  nvhttp::test_support::reset_client_state();
+  nvhttp::test_support::reload_client_state();
+  EXPECT_EQ(nvhttp::get_cert_by_uuid(id), a.x509);
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(b.x509));
+}

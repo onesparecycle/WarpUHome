@@ -3,7 +3,7 @@ param([switch]$TestOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll Home.cs
+& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll /reference:System.Management.dll Home.cs
 if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
 function Invoke-Checked([string]$File, [string]$Arguments) {
   $task = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
@@ -93,7 +93,7 @@ try {
     $reply=$p.StandardOutput.ReadLineAsync()
     if (!$reply.Wait(90000) -or !$reply.Result) { throw 'No Doctor reply' }
     $probe=$reply.Result | ConvertFrom-Json
-    if (!$probe.doctor -or $null -eq $probe.doctor.controller -or $null -eq $probe.doctor.audio) { throw 'Incomplete Doctor reply' }
+    if ($null -eq $probe.streams -or $probe.streams.Count -ne 0 -or $null -eq $probe.doctor.samples -or !$probe.doctor -or $null -eq $probe.doctor.controller -or $null -eq $probe.doctor.audio) { throw 'Incomplete Doctor reply' }
     if ($probe.upnp -ne $false -or $probe.pacing -ne 1) { throw 'Unexpected native network policy' }
     Write-Host ($probe.doctor | ConvertTo-Json -Compress)
     Start-Sleep 3
@@ -108,6 +108,35 @@ try {
   } finally {
     $p.StandardInput.Close()
     if (!$p.WaitForExit(20000)) { $p.Kill(); throw 'Host did not stop with the desktop owner' }
+  }
+  # Exercise the installed UI and its owned child, including a real worker exit.
+  $ui=Start-Process -FilePath "$install\WarpUHome.exe" -WorkingDirectory $install -ArgumentList '--background' -PassThru
+  try {
+    $previous=0
+    foreach($phase in @('initial','recovered')) {
+      $ready=$false
+      for($attempt=0;$attempt -lt 100;$attempt++) {
+        if($ui.HasExited) { throw "Desktop owner exited during $phase" }
+        $child=Get-CimInstance Win32_Process -Filter "Name='WarpUHost.exe' AND ParentProcessId=$($ui.Id)" |
+          Where-Object { $_.ProcessId -ne $previous -and $_.ExecutablePath -eq "$install\WarpUHost.exe" } | Select-Object -First 1
+        if($child -and (Get-NetTCPConnection -OwningProcess $child.ProcessId -LocalPort 47989 -State Listen -ErrorAction SilentlyContinue)) {
+          $ready=$true
+          break
+        }
+        Start-Sleep -Milliseconds 500
+      }
+      if(!$ready) { throw "Missing $phase child" }
+      Write-Host "Desktop $phase child listening: $($child.ProcessId)"
+      if($phase -eq 'initial') {
+        Start-Sleep 7
+        $previous=$child.ProcessId
+        Stop-Process -Id $previous -Force -ErrorAction Stop
+      }
+    }
+  } finally {
+    if(!$ui.HasExited) { $ui.Kill(); $ui.WaitForExit() }
+    if($child) { Wait-Process -Id $child.ProcessId -Timeout 30 -ErrorAction SilentlyContinue }
+    if(Get-Process -Name WarpUHost -ErrorAction SilentlyContinue) { throw 'Orphan host after owner exit' }
   }
   }
 } finally {

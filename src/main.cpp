@@ -263,6 +263,7 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
   if (home_host) {
     config::sunshine.system_tray = false;
+    config::audio.install_steam_drivers = false;
     config::sunshine.updates.interval = 0;
     config::sunshine.flags.reset(config::flag::PIN_STDIN);
     config::sunshine.flags.reset(config::flag::UPNP);
@@ -513,12 +514,19 @@ int main(int argc, char *argv[]) {
   std::jthread configThread;
 #ifdef _WIN32
   if (home_host) {
-    auto sinks = platf::audio_sinks();
+    auto control = platf::audio_control();
+    auto loopback = control ? control->microphone(nullptr, 2, 48000, 240, false, true) : nullptr;
+    std::vector<float> samples(480);
+    const auto audio_result = loopback ? loopback->sample(samples) : platf::capture_e::capture_error;
+    loopback.reset();
+    control.reset();
     nlohmann::json doctor = {
       {"encoder", video::startup_h264_backend()},
       {"display", GetSystemMetrics(SM_CMONITORS) > 0},
-      {"audio", sinks && !sinks->empty()},
-      {"controller", gamepad_ready},
+      {"audio", audio_result == platf::capture_e::ok || audio_result == platf::capture_e::timeout},
+      {"samples", audio_result == platf::capture_e::ok},
+      {"driver", gamepad_ready},
+      {"controller", gamepad_ready && input::test_controller_slot()},
     };
     configThread = std::jthread {warpu::home::serve, reply, std::move(doctor)};
   } else

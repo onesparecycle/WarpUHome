@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <string>
 
 // local includes
@@ -128,6 +129,12 @@ namespace rtsp_stream {
    * @return Count of active sessions.
    */
   int session_count();
+
+  /**
+   * @brief Observe running sessions without joining or closing them.
+   * @return Local status objects, one per active session.
+   */
+  nlohmann::json active_streams();
 
   /**
    * @brief Terminates all running streaming sessions.

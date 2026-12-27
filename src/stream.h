@@ -9,6 +9,7 @@
 
 // lib includes
 #include <boost/asio.hpp>
+#include <nlohmann/json.hpp>
 
 // local includes
 #include "audio.h"
@@ -80,6 +81,13 @@ namespace stream {
      * @param session Active streaming or pairing session for the request.
      */
     void join(session_t &session);
+
+    /**
+     * @brief Read negotiated settings and sender progress without exposing keys.
+     * @param session Session held by the RTSP server.
+     * @return Local status object.
+     */
+    nlohmann::json status(const session_t &session);
     /**
      * @brief Platform handle returned from stream setup.
      *

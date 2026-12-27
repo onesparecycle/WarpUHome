@@ -71,6 +71,12 @@ namespace input {
   bool probe_gamepads();
 
   /**
+   * @brief Create and release a temporary virtual controller before accepting sessions.
+   * @return Whether the host backend can allocate a real slot.
+   */
+  bool test_controller_slot();
+
+  /**
    * @brief Refresh enabled keyboard and mouse devices for active streams after a license-state change.
    *
    * The work is serialized with streamed input so both backends can switch

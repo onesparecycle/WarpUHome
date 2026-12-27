@@ -620,6 +620,21 @@ namespace rtsp_stream {
       return (int) _session_slots->size();
     }
 
+    /**
+     * @brief Copy active stream parameters under the session list lock.
+     * @return Array without TLS identities or personal input.
+     */
+    nlohmann::json streams() {
+      auto result = nlohmann::json::array();
+      auto lg = _session_slots.lock();
+      for (const auto &slot : *_session_slots) {
+        if (stream::session::state(*slot) == stream::session::state_e::RUNNING) {
+          result.push_back(stream::session::status(*slot));
+        }
+      }
+      return result;
+    }
+
     safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
 
     /**
@@ -784,6 +799,10 @@ namespace rtsp_stream {
     server.clear(false);
 
     return server.session_count();
+  }
+
+  nlohmann::json active_streams() {
+    return server.streams();
   }
 
   void terminate_sessions() {

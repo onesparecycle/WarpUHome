@@ -2557,6 +2557,22 @@ namespace input {
     });
   }
 
+  bool test_controller_slot() {
+    const auto id = alloc_id(gamepadMask);
+    if (id < 0) {
+      return false;
+    }
+    auto mailbox = std::make_shared<safe::mail_raw_t>();
+    auto queue = mailbox->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+    if (platf::alloc_gamepad(platf_input, {id, 0}, {}, queue) != 0) {
+      free_id(gamepadMask, id);
+      return false;
+    }
+    platf::free_gamepad(platf_input, id);
+    free_id(gamepadMask, id);
+    return true;
+  }
+
   void refresh_virtual_input() {
     dispatch_input_task([]() {
       if (platf_input) {

@@ -59,6 +59,8 @@ namespace warpu::home {
     state["pc"] = config::nvhttp.sunshine_name;
     state["upnp"] = config::sunshine.flags.test(config::flag::UPNP);
     state["pacing"] = config::stream.warpu_pacing;
+    state["streams"] = rtsp_stream::active_streams();
+    state["port"] = net::map_port(nvhttp::PORT_HTTP);
     state["ips"] = nlohmann::json::array();
     state["paired"] = nlohmann::json::array();
     state["requests"] = nlohmann::json::array();

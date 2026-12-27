@@ -1,7 +1,7 @@
 [Setup]
 AppId=WarpUHomeNative
 AppName=WarpU Home
-AppVersion=2026.1227.5
+AppVersion=2026.1228.1
 DefaultDirName={autopf}\WarpU Home
 UsePreviousAppDir=no
 DisableDirPage=yes
@@ -16,6 +16,8 @@ OutputBaseFilename=WarpU-Home-Setup-x64
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
+DisableWelcomePage=yes
+DisableReadyPage=yes
 SetupLogging=yes
 
 [Files]
@@ -29,7 +31,25 @@ Name: "{autoprograms}\WarpU Home"; Filename: "{app}\WarpUHome.exe"; WorkingDir: 
 
 [Run]
 Filename: "{app}\WarpUHome.exe"; Parameters: "--firewall"; StatusMsg: "Allowing private LAN streaming on this subnet..."; Flags: waituntilterminated
-Filename: "{app}\WarpUHome.exe"; WorkingDir: "{app}"; Description: "Start WarpU Home"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\WarpUHome.exe"; WorkingDir: "{app}"; Parameters: "--setup={code:StartTime}"; Description: "Start WarpU Home"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{app}\WarpUHome.exe"; Parameters: "--remove-firewall"; Flags: waituntilterminated; RunOnceId: "WarpUHomeRules"
+
+[Code]
+var
+  Started: Cardinal;
+
+function ReadTick: Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+begin
+  Started := ReadTick();
+  Result := True;
+end;
+
+function StartTime(Param: String): String;
+begin
+  Result := IntToStr(Int64(Started));
+end;

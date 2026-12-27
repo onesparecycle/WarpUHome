@@ -70,8 +70,9 @@ internal sealed class Home : Form {
         c.SetBounds(x,y,width,height);
         parent.Controls.Add(c);
     }
-    Home(bool startHidden=false) {
+    Home(bool startHidden=false, int setupSeconds=0) {
         background=startHidden;
+        installerSeconds=setupSeconds;
         Text = "WarpU Home";
         Font = new Font("Segoe UI",10);
         BackColor = Color.White;
@@ -104,11 +105,18 @@ internal sealed class Home : Form {
         catch(Exception) { startup.Enabled=false; startup.Text="Startup settings unavailable"; }
         startup.CheckedChanged += ChangeStartup;
         showDoctor.Visible = false;
-        Add(this,heading,28,78,670,40);
+        Add(this,device,30,82,182,34);
+        Add(this,heading,228,76,465,40);
         Add(this,detail,30,121,660,56);
         Add(this,doctor,28,180,665,320);
         Add(this,pair,28,180,665,320);
-        Add(this,result,30,506,660,65);
+        Add(this,result,30,504,662,64);
+        Add(this,live,30,450,662,49);
+        live.BackColor=Color.FromArgb(232,246,242);
+        live.ForeColor=Color.FromArgb(7,84,78);
+        live.TextAlign=ContentAlignment.MiddleLeft;
+        live.Visible=false;
+        live.BringToFront();
         heading.Text="Checking this PC…";
         detail.Text="Doctor is testing capture, H.264, audio and input. The first GPU probe can take a moment.";
         pair.Visible=false;
@@ -123,15 +131,19 @@ internal sealed class Home : Form {
         }
         Add(doctor,check,0,270,156,40);
         Add(doctor,skip,375,270,282,40);
+        Add(doctor,restoreState,166,270,198,40);
+        restoreState.Visible=false;
+        restoreState.Click+=async delegate { await RestorePairings(); };
+        recovery.Tick+=async delegate { recovery.Stop(); waitingRetry=false; await Restart(); };
         check.Visible=skip.Visible=false;
         check.Click += async delegate { await Restart(); };
         skip.Click += delegate { ShowPair(); };
         showDoctor.Click += delegate { ShowChecks(); };
-        Add(pair,new Label {Text="1    Select the request from your device"},0,0,645,24);
+        Add(pair,new Label {Text="1    Check the request from your device"},0,0,645,24);
         Add(pair,pending,0,26,650,34);
-        Add(pair,new Label {Text="2    Choose or type a device name"},0,70,260,23);
+        Add(pair,new Label {Text="2    Device name"},0,70,260,23);
         Add(pair,nameBox,0,96,260,34);
-        Add(pair,new Label {Text="3    4-digit PIN"},280,70,145,23);
+        Add(pair,new Label {Text="3    Client PIN"},280,70,145,23);
         Add(pair,pin,280,96,145,34);
         Add(pair,send,450,90,200,40);
         Add(pair,new Label {Text="Only approve your own device. It can view and control this PC."},0,141,655,32);
@@ -142,33 +154,191 @@ internal sealed class Home : Form {
         forget.Enabled=false;
         forget.Click += async delegate { await Revoke(); };
         paired.SelectedIndexChanged += delegate { ValidatePin(); };
-        nameBox.Items.AddRange(new object[]{"Wii U","MacBook 12","iPhone","iPad","Apple TV","Android"});
-        nameBox.Text="Wii U";
-        nameBox.TextChanged += delegate { Advice(); };
-        Advice();
-        Add(pair,hint,0,254,655,62);
+        device.Items.AddRange(new object[]{"Wii U","MacBook 12","iPhone","iPad","Apple TV","Android","Other"});
+        device.SelectedIndexChanged+=delegate { SelectDevice(); };
+        device.SelectedIndex=0;
+        Add(this,hint,30,505,666,62);
+        hint.Visible=false;
+        hint.BringToFront();
+        pin.AccessibleName="Four digit PIN shown on the client";
+        pending.AccessibleName="Incoming pairing requests";
+        paired.AccessibleName="Allowed devices";
+        nameBox.AccessibleName="Name this device";
+        nameBox.TabIndex=1; pin.TabIndex=2; send.TabIndex=3; pending.TabIndex=0;
         pending.SelectedIndexChanged += delegate { pin.Clear(); ValidatePin(); };
         pin.TextChanged += delegate { ValidatePin(); };
         nameBox.TextChanged += delegate { ValidatePin(); };
+        result.TextChanged+=delegate { hint.Visible=pair.Visible && result.Text==""; };
+        device.SelectedIndexChanged+=delegate { if(pair.Visible && !busy) result.Text=""; };
         send.Click += async delegate { await Approve(); };
         send.Enabled=false;
         timer.Tick += async delegate { await Poll(); };
         Shown += async delegate {
             InitTray();
+            try {
+                using(var key=Registry.CurrentUser.OpenSubKey(DeviceKey)) {
+                    string value=key==null?null:key.GetValue("Client") as string;
+                    if(value!=null && device.Items.Contains(value)) device.SelectedItem=value;
+                }
+            } catch(Exception) {}
             if(background) ToTray();
             await StartHost();
         };
         Resize += delegate { if(trayReady && WindowState==FormWindowState.Minimized) ToTray(); };
         FormClosed += delegate { tray.Visible=false; };
-        Disposed += delegate { timer.Dispose(); tray.Dispose(); trayMenu.Dispose(); };
+        Disposed += delegate { timer.Dispose(); recovery.Dispose(); tray.Dispose(); trayMenu.Dispose(); };
         FormClosing += ClosingHome;
     }
 
-    void Advice() {
-        string mode=nameBox.Text=="Wii U"?"GamePad   854 × 480   •   3.5 Mbps":
-            nameBox.Text=="MacBook 12"?"MacBook   1280 × 720   •   7 Mbps":"Start with the client defaults";
-        hint.Text="On the client, open Desktop.   "+mode+"\r\nSuggested client settings   •   H.264   •   60 FPS";
+    static readonly string ConfigRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WarpU Home","config");
+    readonly ComboBox device=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="Gaming device" };
+    readonly Label live=TextLine(665,52,10);
+    readonly Button restoreState=ActionButton("Restore pairings");
+    readonly Stopwatch startupClock=Stopwatch.StartNew();
+    readonly Queue<DateTime> crashes=new Queue<DateTime>();
+    readonly Timer recovery=new Timer();
+    readonly HashSet<string> addresses=new HashSet<string>();
+    string lastDevice="Wii U", backend="", lastVideo="";
+    bool streamVisible, listenersReady, sampleSeen, hasDriver, captureOk, streaming, waitingRetry;
+    readonly int installerSeconds;
+    long firstVideo=-1;
+    DateTime lastFrame;
+    const string DeviceKey=@"Software\WarpU Home";
+
+    void SelectDevice() {
+        if(String.IsNullOrWhiteSpace(nameBox.Text) || nameBox.Text==lastDevice) nameBox.Text=device.Text;
+        lastDevice=device.Text;
+        Advice();
+        if(!started && !check.Visible) detail.Text=Preflight();
+        if(ids.Length==1 && pair.Visible) pin.Focus();
     }
+    string Preflight() {
+        return device.Text=="MacBook 12" ? "Connect your controller (for example a DualShock 4) to the Mac. Open Moonlight while we check this PC." :
+            device.Text=="Wii U" ? "Open WarpU on Wii U. Keep the GamePad ready and connect to the same home network as this PC." :
+            "Connect your controller to the client and open Moonlight on the same home network.";
+    }
+    void Advice() {
+        hint.Text=device.Text=="MacBook 12" ? "Connect your gamepad to the Mac (DS4 supported by compatible clients).\r\nIn Moonlight try 1280 × 720, H.264, 60 FPS, 7 Mbps." :
+            device.Text=="Wii U" ? "On Wii U open WarpU and choose this PC. Select Desktop after pairing.\r\nGamePad   •   854 × 480   •   H.264   •   60 FPS   •   3.5 Mbps" :
+            "Connect the gamepad to your client. Select this PC in Moonlight.\r\nStart with client defaults and open Desktop after pairing.";
+    }
+    void RememberDevice() {
+        try { using(var key=Registry.CurrentUser.CreateSubKey(DeviceKey)) key.SetValue("Client",device.Text); }
+        catch(Exception) { /* A successful pairing does not depend on saving a UI preference. */ }
+    }
+    static string Describe(Map stream) {
+        string[] codecs={"H.264","HEVC","AV1","MPEG-2","H.263+"};
+        int format=Convert.ToInt32(stream["codec"]);
+        string name=Safe(stream["name"]);
+        return (name.Length==0?"Moonlight":name.Substring(0,Math.Min(name.Length,20)))+"   •   "+
+            stream["width"]+" × "+stream["height"]+"   •   "+stream["fps"]+" FPS target   •   "+
+            (format>=0 && format<codecs.Length?codecs[format]:"Video")+"   •   "+stream["kbps"]+" kbps";
+    }
+    void ShowActivity(Map state) {
+        var streams=Items(state,"streams").Cast<Map>().ToArray();
+        streaming=streams.Length>0;
+        var active=streams.OrderByDescending(x=>Convert.ToInt64(x["frames"])).FirstOrDefault();
+        if(active!=null) {
+            if(!streamVisible && started && doctor.Visible && !repairing && ok!=null) ShowPair();
+            streamVisible=true;
+            var progress=active["id"]+"/"+active["frames"];
+            if(progress!=lastVideo) { lastVideo=progress; lastFrame=DateTime.UtcNow; }
+            bool video=Convert.ToInt64(active["frames"])>0;
+            if(video && firstVideo<0) firstVideo=startupClock.ElapsedMilliseconds+installerSeconds*1000L;
+            var phase=!video?"Starting video":(DateTime.UtcNow-lastFrame).TotalSeconds>6?"No new video frames":"Streaming";
+            live.Text=phase+(streams.Length>1?"   ·   "+streams.Length+" clients":"")+"    "+Describe(active)+"\r\n"+
+                "Host frames   "+active["frames"]+(Convert.ToInt32(active["codec"])==0?"    •    H.264 probe   "+backend:"")+
+                (firstVideo<0?"":"    •    First video seen after "+(firstVideo/1000)+" s");
+            if(trayReady) tray.Text="WarpU Home · "+phase;
+        } else {
+            streamVisible=false; lastVideo="";
+            live.Text=ids.Length>0?"Pairing request   •   Verify the address before entering the PIN.":
+                pairedIds.Length>0?"Ready to play   •   Select this PC in your client and open Desktop.":"Waiting for your device   •   Open WarpU or Moonlight.";
+            if(trayReady) tray.Text=ids.Length>0?"WarpU Home · Pairing request":"WarpU Home · Ready";
+        }
+    }
+
+    // Only associate addresses with the interface Windows classifies as private.
+    static string[] PrivateAddresses() {
+        var result=new List<string>();
+        var indices=new HashSet<int>();
+        try {
+            using(var query=new System.Management.ManagementObjectSearcher(@"root\StandardCimv2",
+                "SELECT InterfaceIndex FROM MSFT_NetConnectionProfile WHERE NetworkCategory = 1")) {
+                query.Options.Timeout=TimeSpan.FromSeconds(4);
+                using(var found=query.Get()) foreach(System.Management.ManagementObject row in found)
+                    using(row) indices.Add(Convert.ToInt32(row["InterfaceIndex"]));
+            }
+            foreach(var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()) {
+                if(nic.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up ||
+                   !nic.Supports(System.Net.NetworkInformation.NetworkInterfaceComponent.IPv4)) continue;
+                try {
+                    var props=nic.GetIPProperties();
+                    if(!indices.Contains(props.GetIPv4Properties().Index)) continue;
+                    foreach(var uni in props.UnicastAddresses) result.Add(uni.Address.ToString());
+                } catch(System.Net.NetworkInformation.NetworkInformationException) {}
+            }
+        } catch(Exception) { /* Leave unverified adapters out of the recommended list. */ }
+        return result.ToArray();
+    }
+    static bool CapturePixel() {
+        try {
+            using(var image=new Bitmap(1,1))
+            using(var g=Graphics.FromImage(image)) g.CopyFromScreen(0,0,0,0,image.Size);
+            return true;
+        } catch(Exception) { return false; }
+    }
+    static async Task<bool> Listeners(int port) {
+        for(int i=0;i<12;i++) {
+            try {
+                var listeners=System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+                if(listeners.Any(x=>x.Port==port) && listeners.Any(x=>x.Port==port-5)) return true;
+            } catch(Exception) { return false; }
+            await Task.Delay(150);
+        }
+        return false;
+    }
+    static bool PairingFileValid(string path) {
+        try {
+            var data=(Map)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path));
+            if(!data.ContainsKey("root")) return false;
+            var node=(Map)data["root"];
+            if(!node.ContainsKey("named_devices")) return node.ContainsKey("uniqueid");
+            var list=node["named_devices"];
+            if(list is string) return (string)list=="";
+            return ((object[])list).Cast<Map>().All(x=>x.ContainsKey("name") && x.ContainsKey("uuid") && x.ContainsKey("cert"));
+        } catch(Exception) { return false; }
+    }
+    static bool CanRecover(string path) {
+        return File.Exists(path) && !PairingFileValid(path) && File.Exists(path+".recovery") && PairingFileValid(path+".recovery");
+    }
+    static void RecoverFile(string path) {
+        if(!CanRecover(path)) throw new IOException("Recovery is no longer available.");
+        string staging=path+"."+Guid.NewGuid().ToString("N");
+        try {
+            File.Copy(path+".recovery",staging);
+            File.Replace(staging,path,path+".damaged."+Guid.NewGuid().ToString("N"));
+        } finally { if(File.Exists(staging)) File.Delete(staging); }
+    }
+    async Task RestorePairings() {
+        if(busy || stopping || asking || repairing || host!=null) return;
+        asking=true;
+        try {
+            if(MessageBox.Show(this,"Restore the last saved device permissions? Devices listed in the copy can control this PC. The damaged file will be kept locally.",
+                "Restore pairings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            RecoverFile(Path.Combine(ConfigRoot,"sunshine_state.json"));
+            restoreState.Visible=false;
+        } catch(Exception e) { result.Text=e.Message; return; }
+        finally { asking=false; }
+        await Restart();
+    }
+    bool RetryAllowed(DateTime now) {
+        while(crashes.Count!=0 && now-crashes.Peek()>TimeSpan.FromMinutes(2)) crashes.Dequeue();
+        if(crashes.Count>=2) return false;
+        crashes.Enqueue(now);
+        return true;
+    }
+
     static bool PrivatePeer(string value) {
         System.Net.IPAddress ip;
         if(!System.Net.IPAddress.TryParse(value,out ip) || ip.ToString()!=value) return false;
@@ -341,19 +511,22 @@ internal sealed class Home : Form {
             (bool)probe["audio"],(bool)probe["controller"],lan,rules};
     }
     void ShowChecks() {
-        pair.Visible=false; doctor.Visible=true; showDoctor.Visible=false;
+        hint.Visible=live.Visible=false; pair.Visible=false; doctor.Visible=true; showDoctor.Visible=false;
         check.Visible=true; AcceptButton=null;
         if(ok==null) return;
         skip.Visible=ok[0] && (string)rows[1].Tag!="";
-        heading.Text=ok.All(x=>x)?"Doctor · Ready to stream":"Doctor · Check this PC";
+        heading.Text=ok.All(x=>x)?"Ready to play":"Check this PC";
         detail.Text="Use the action beside a warning, then check again. A new check restarts the host and stops ongoing streams.";
         result.Text=skip.Visible?"You can pair now if you do not need the missing features.":"An active display and a working H.264 encoder are required.";
     }
     void ShowPair() {
         doctor.Visible=false; pair.Visible=true; showDoctor.Visible=true;
-        heading.Text="Connect with WarpU or Moonlight";
+        heading.Text="Connect your device";
+        live.Visible=true;
         detail.Text=(string)pair.Tag;
-        result.Text="Select this PC on your device. Enter the PIN shown there.";
+        result.Text="";
+        hint.Visible=true;
+        if(ids.Length==1) pin.Focus();
         AcceptButton=send;
     }
 
@@ -389,8 +562,10 @@ internal sealed class Home : Form {
             return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","")==DriverHash;
     }
     async void Repair(int index) {
-        if(repairing || stopping) return;
+        if(repairing || stopping || busy || asking) return;
+        bool recheck=false;
         try {
+            if(index==3 && hasDriver) { await Restart(); return; }
             if(index!=3 && index!=5) {
                 Process.Start(new[]{"ms-settings:display","ms-settings:display-advancedgraphics","ms-settings:sound","","ms-settings:network-status"}[index]);
                 result.Text="Check Windows settings, then return here and choose Check again.";
@@ -402,29 +577,38 @@ internal sealed class Home : Form {
                 "Restore WarpU Home firewall rules for local devices on private networks only?",
                 Text, MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
             repairing=true; doctor.Enabled=false; timer.Stop();
+            bool needsReboot=false;
             using(var p=Process.Start(new ProcessStartInfo(index==3?Driver:Application.ExecutablePath,index==3?"":"--firewall") { UseShellExecute=true,Verb="runas" })) {
                 await Task.Run(()=>p.WaitForExit());
+                needsReboot=p.ExitCode==3010;
                 if(p.ExitCode!=0 && p.ExitCode!=3010) throw new Exception("Repair was cancelled or failed. Check again if needed.");
             }
             if(!stopping) {
                 result.Text="Repair finished. Check again to restart the host and verify.";
-                if(index==5) { ReadNetwork(); ok[5]=firewall; DrawRows(); ShowChecks(); }
+                if(index==5) {
+                    ReadNetwork(); ok[5]=firewall; DrawRows();
+                    if(ok.All(x=>x)) ShowPair(); else ShowChecks();
+                } else if(needsReboot) result.Text="Windows needs a restart to finish installing the driver.";
+                else recheck=!streaming;
             }
         } catch(Exception e) { result.Text=e.Message; }
         finally { repairing=false; doctor.Enabled=true; if(!stopping && started) timer.Start(); }
+        if(recheck) await Restart();
     }
     void ReadNetwork() {
         privateNetwork=firewall=false;
         try {
             dynamic policy=Policy();
-            privateNetwork=((int)policy.CurrentProfileTypes & 2)!=0;
+            privateNetwork=addresses.Count>0 && ((int)policy.CurrentProfileTypes & 2)!=0;
             firewall=RulesPresent(policy);
         } catch { /* Missing rules and unreadable policy must never be shown as passing. */ }
     }
     void DrawRows() {
         string backend=(string)rows[1].Tag;
-        string[] labels={"Active Windows display", "Hardware H.264   " + (backend==""?"Unavailable":backend),
-            "Active audio output","Virtual gamepad backend","Private LAN address","Local firewall rules"};
+        fixes[3].Text=hasDriver?"Retry virtual gamepad":"Install gamepad driver";
+        string[] labels={"Windows screen capture", "H.264 test frame   " + (backend==""?"Unavailable":backend),
+            sampleSeen?"Game audio captured":"Game audio loopback (idle or unavailable)",
+            "Virtual gamepad test","Private adapter and host ports","Local firewall rules"};
         for(int i=0;i<rows.Length;i++) {
             rows[i].Text=(ok[i]?"OK     ":"Check    ")+labels[i];
             rows[i].ForeColor=ok[i]?Color.DarkGreen:Color.SaddleBrown;
@@ -432,13 +616,17 @@ internal sealed class Home : Form {
         }
     }
     void UpdateState(Map state) {
-        string[] ips=Items(state,"ips").Select(Safe).ToArray();
+        string[] ips=Items(state,"ips").Select(Safe).Where(addresses.Contains).ToArray();
         pair.Tag="Select "+Safe(state["pc"])+" on your home network.\r\n"+
-            (ips.Length==0?"No LAN IPv4 address found.":"Add manually if needed    "+String.Join("   /   ",ips));
+            (ips.Length==0?"No verified private adapter. Check Windows network settings.":"Add manually if needed    "+String.Join("   /   ",ips));
         if(!started) {
             var probe=(Map)state["doctor"];
             ReadNetwork();
-            ok=Checks(probe,ips.Length>0 && privateNetwork,firewall);
+            ok=Checks(probe,ips.Length>0 && privateNetwork && listenersReady,firewall);
+            ok[0]=ok[0] && captureOk;
+            sampleSeen=(bool)probe["samples"];
+            hasDriver=(bool)probe["driver"];
+            backend=(string)probe["encoder"];
             rows[1].Tag=probe["encoder"];
             DrawRows();
             if(ok.All(x=>x)) ShowPair(); else ShowChecks();
@@ -466,6 +654,7 @@ internal sealed class Home : Form {
                 }
             }
         }
+        ShowActivity(state);
     }
 
     async Task<Map> Exchange(object request) {
@@ -476,10 +665,18 @@ internal sealed class Home : Form {
         var read=current.StandardOutput.ReadLineAsync();
         if(await Task.WhenAny(read,Task.Delay(60000))!=read) throw new IOException("Host did not respond. Check the graphics driver.");
         var response=await read;
-        if(response==null) throw new IOException("Host stopped. Check for another Sunshine instance and inspect sunshine.log.");
+        if(response==null) throw new EndOfStreamException("Host stopped. Check for another Sunshine instance and inspect sunshine.log.");
         return (Map)json.DeserializeObject(response);
     }
     void Failure(Exception e) {
+        bool crashed=host!=null && (host.HasExited || e is EndOfStreamException) && !stopping;
+        pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false;
+        live.Visible=hint.Visible=false;
+        if(crashed && RetryAllowed(DateTime.UtcNow)) {
+            waitingRetry=true;
+            recovery.Interval=crashes.Count==1?1500:5000;
+            recovery.Start();
+        }
         if(trayReady) {
             tray.Text="WarpU Home · Host stopped";
             if(!Visible) tray.ShowBalloonTip(4000,"WarpU Home","Host stopped. Open WarpU Home to check this PC.",ToolTipIcon.Error);
@@ -488,39 +685,55 @@ internal sealed class Home : Form {
         doctor.Visible=true; check.Visible=true; skip.Visible=false;
         foreach(var c in rows) c.Text="";
         foreach(var c in fixes) c.Visible=false;
-        heading.Text="Doctor · Host unavailable";
-        detail.Text=e.Message;
+        heading.Text=waitingRetry?"Reconnecting…":"Host unavailable";
+        detail.Text=waitingRetry?"Host stopped. Retrying automatically. Reopen the game on your client if needed.":e.Message;
         result.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WarpU Home","config","sunshine.log");
     }
     async Task StartHost() {
         try {
             if(Process.GetProcessesByName("sunshine").Length>0 || Process.GetProcessesByName("WarpUHost").Length>0)
                 throw new IOException("Another streaming host is running. Close it and click Check again.");
+            string stateFile=Path.Combine(ConfigRoot,"sunshine_state.json");
+            restoreState.Visible=CanRecover(stateFile);
+            if(restoreState.Visible) throw new IOException("Pairing data is damaged. Review the recovery option below.");
+            networkTask=Task.Run(()=>PrivateAddresses());
+            captureOk=CapturePixel();
             host=Process.Start(new ProcessStartInfo(Host) { WorkingDirectory=Root,UseShellExecute=false,
                 CreateNoWindow=true, RedirectStandardInput=true,RedirectStandardOutput=true });
             await Poll();
             if(started && !stopping) timer.Start();
         } catch(Exception e) { Failure(e); }
     }
+    Task<string[]> networkTask;
     async Task Poll() {
         if(busy || stopping || repairing || asking) return;
         busy=true;
         try {
             var state=await Exchange("status");
+            if(!started && !stopping) {
+                addresses.Clear();
+                if(await Task.WhenAny(networkTask,Task.Delay(5000))==networkTask)
+                    foreach(var item in await networkTask) addresses.Add(item);
+                listenersReady=await Listeners(Convert.ToInt32(state["port"]));
+            }
             if(!stopping) UpdateState(state);
         } catch(Exception e) { if(!stopping) Failure(e); }
         finally { busy=false; ValidatePin(); }
     }
     async Task Approve() {
         if(busy || asking || stopping || !send.Enabled || pending.SelectedIndex<0 || pending.SelectedIndex>=ids.Length) return;
-        busy=true; send.Enabled=false; pending.Enabled=false;
+        busy=true; send.Enabled=false; pending.Enabled=false; device.Enabled=nameBox.Enabled=false;
         var request=new { id=ids[pending.SelectedIndex], pin=pin.Text, name=nameBox.Text.Trim() };
         pin.Clear(); result.Text="Waiting for your device to finish pairing…";
         try {
             var response=await Exchange(request);
-            if(!stopping) result.Text=(bool)response["approved"]?"Paired. Open Desktop on your device.":"Pairing failed. Request a fresh PIN on the client.";
+            if(!stopping && (bool)response["approved"]) {
+                RememberDevice();
+                result.Text="Paired. Select Desktop or Steam Big Picture on your device. Check the gamepad and sound.";
+                UpdateState(await Exchange("status"));
+            } else if(!stopping) result.Text="Pairing failed. Request a fresh PIN. If it repeats, check free space and access to your Windows profile.";
         } catch(Exception e) { if(!stopping) Failure(e); }
-        finally { busy=false; pending.Enabled=true; ValidatePin(); }
+        finally { busy=false; device.Enabled=nameBox.Enabled=true; pending.Enabled=ids.Length>0; ValidatePin(); }
     }
     async Task StopHost() {
         timer.Stop();
@@ -532,10 +745,17 @@ internal sealed class Home : Form {
                 await Task.Run(()=>old.WaitForExit(12000));
                 if(!old.HasExited) throw new IOException("Host is still closing. Wait a moment and try again.");
             }
-        } finally { old.Dispose(); host=null; }
+        } finally { if(old.HasExited) { old.Dispose(); host=null; } }
     }
     async Task Restart() {
         if(stopping || busy || repairing || asking) return;
+        if(streaming && pair.Visible==false && MessageBox.Show(this,"Rechecking stops active streams. Restart the host now?",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+        recovery.Stop(); waitingRetry=false;
+        pin.Clear(); pending.Items.Clear(); ids=new string[0]; lastVideo="";
+        pair.Visible=live.Visible=hint.Visible=showDoctor.Visible=false;
+        doctor.Visible=true;
+        foreach(var row in rows) row.Text="";
+        foreach(var fix in fixes) fix.Visible=false;
         stopping=true; check.Enabled=false; started=false; skip.Visible=false;
         heading.Text="Checking this PC…"; detail.Text="Restarting the local host.";
         try {
@@ -548,7 +768,7 @@ internal sealed class Home : Form {
         e.Cancel=true;
         if(stopping || repairing || asking) return;
         if(started && MessageBox.Show("Closing WarpU Home stops streaming. Minimize to keep playing. Exit?",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
-        stopping=true;
+        recovery.Stop(); stopping=true;
         try { await StopHost(); }
         catch(Exception ex) { stopping=false; Failure(ex); return; }
         FormClosing-=ClosingHome;
@@ -556,6 +776,17 @@ internal sealed class Home : Form {
     }
 
     static int CheckLogic() {
+        string temporary=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporary);
+        try {
+            string file=Path.Combine(temporary,"state");
+            File.WriteAllText(file,"{");
+            if(CanRecover(file)) return 24;
+            File.WriteAllText(file+".recovery","{\"root\":{\"named_devices\":[]}}");
+            if(!CanRecover(file)) return 25;
+            RecoverFile(file);
+            if(!PairingFileValid(file) || CanRecover(file)) return 26;
+        } finally { Directory.Delete(temporary,true); }
         var probe=new Map { {"display",true},{"audio",true},{"controller",true},{"encoder","nvenc"} };
         if(!Checks(probe,true,true).All(x=>x) || Checks(probe,false,true)[4] || Checks(probe,true,false)[5]) return 10;
         probe["encoder"]="software"; probe["controller"]=false;
@@ -569,6 +800,7 @@ internal sealed class Home : Form {
            ReadOption(tuned,"warpu_pacing")!="2" || !WithProfile(tuned,0,"").SequenceEqual(keep)) return 20;
         using(var form=new Home()) {
             var info=(Map)form.json.DeserializeObject("{\"pc\":\"Lab\",\"ips\":[],\"paired\":[],\"requests\":[]}");
+            info["streams"]=new object[0];
             form.started=true;
             form.UpdateState(info); form.ValidatePin();
             if(form.send.Enabled) return 13;
@@ -583,8 +815,16 @@ internal sealed class Home : Form {
             if(form.paired.SelectedIndex!=0 || form.pairedIds[0]!="b") return 16;
             form.UpdateClients(new Map[0]);
             if(form.forget.Enabled) return 17;
-            form.nameBox.Text="MacBook 12";
-            if(!form.hint.Text.Contains("1280")) return 18;
+            form.device.SelectedIndex=1;
+            if(!form.hint.Text.Contains("1280") || !form.hint.Text.Contains("DS4") || form.nameBox.Text!="MacBook 12") return 18;
+            var now=DateTime.UtcNow;
+            if(!form.RetryAllowed(now) || !form.RetryAllowed(now) || form.RetryAllowed(now) || !form.RetryAllowed(now.AddMinutes(3))) return 21;
+            info["streams"]=new object[]{new Map{{"id",1},{"name","MacBook"},{"frames",14},{"codec",0},{"fps",60},{"width",1280},{"height",720},{"kbps",7000}}};
+            form.UpdateState(info);
+            if(!form.streaming || !form.live.Text.Contains("1280") || form.firstVideo<0) return 22;
+            info["streams"]=new object[0];
+            form.UpdateState(info);
+            if(form.streaming || form.live.Text.Contains("1280")) return 23;
         }
         return 0;
     }
@@ -598,11 +838,17 @@ internal sealed class Home : Form {
             Application.SetCompatibleTextRenderingDefault(false);
             if(args.Length==1 && args[0]=="--test") return CheckLogic();
             bool background=args.Length==1 && args[0]=="--background";
-            if(!background && args.Length!=0) return 4;
+            int seconds=0;
+            if(!background && args.Length!=0) {
+                uint tick;
+                if(args.Length!=1 || !args[0].StartsWith("--setup=") || !UInt32.TryParse(args[0].Substring(8),out tick)) return 4;
+                seconds=(int)(unchecked((uint)Environment.TickCount-tick)/1000);
+                if(seconds>86400) seconds=0;
+            }
             bool first;
             using(var signal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\WarpUHomeShow",out first)) {
                 if(!first) { if(!background) signal.Set(); return 0; }
-                using(var form=new Home(background)) {
+                using(var form=new Home(background,seconds)) {
                     var restore=new Timer { Interval=600 };
                     restore.Tick+=delegate { if(signal.WaitOne(0)) form.RestoreHome(); };
                     restore.Start();
@@ -612,7 +858,7 @@ internal sealed class Home : Form {
             }
             return 0;
         } catch(Exception e) {
-            if(args.Length==0) MessageBox.Show(e.Message,"WarpU Home");
+            if(args.Length==0 || args[0].StartsWith("--setup=")) MessageBox.Show(e.Message,"WarpU Home");
             return 1;
         }
     }

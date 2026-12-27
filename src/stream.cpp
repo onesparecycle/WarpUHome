@@ -571,6 +571,8 @@ namespace stream {
     } control;  ///< Runtime state for the encrypted GameStream control channel.
 
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
+    std::string display_name;  ///< Friendly name established by pairing.
+    std::atomic<std::uint64_t> submitted {0};  ///< Video frames processed by the sender.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
 
@@ -2018,6 +2020,7 @@ namespace stream {
         });
 
         session->video.lowseq = lowseq;
+        session->submitted.fetch_add(1, std::memory_order_relaxed);
       } catch (const std::exception &e) {
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
         std::this_thread::sleep_for(100ms);
@@ -2389,6 +2392,20 @@ namespace stream {
       return session.client_cert;
     }
 
+    nlohmann::json status(const session_t &session) {
+      const auto &mode = session.config.monitor;
+      return {
+        {"name", session.display_name},
+        {"id", session.launch_session_id},
+        {"width", mode.width},
+        {"height", mode.height},
+        {"fps", mode.framerate},
+        {"codec", mode.videoFormat},
+        {"kbps", mode.bitrate},
+        {"frames", session.submitted.load(std::memory_order_relaxed)},
+      };
+    }
+
     /**
      * @brief Stop the active streaming session and prevent new packets from being queued.
      */
@@ -2508,6 +2525,7 @@ namespace stream {
 
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
+      session->display_name = launch_session.client_name;
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 
