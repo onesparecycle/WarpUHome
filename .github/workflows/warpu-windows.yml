@@ -3,7 +3,7 @@ name: WarpU Home Windows comparison
 on:
   push:
     branches: [develop, 'lab/windows-*']
-    paths: ['tools/warpu_lab/**', 'tools/warpu_ux/**', 'packaging/warpu/**', 'docs/configuration.md', '.github/workflows/warpu-windows.yml', 'src/**', 'src_assets/**', 'tests/**', 'warpu/lan/**', 'cmake/**', 'CMakeLists.txt', 'third-party/**', '.github/workflows/ci-windows.yml', 'package*.json', 'uv.lock', 'pyproject.toml', '.gitmodules']
+    paths: ['.github/workflows/warpu-ux.yml', '.github/workflows/warpu-lab.yml', 'tools/warpu_lab/**', 'tools/warpu_ux/**', 'packaging/warpu/**', 'docs/configuration.md', '.github/workflows/warpu-windows.yml', 'src/**', 'src_assets/**', 'tests/**', 'warpu/lan/**', 'cmake/**', 'CMakeLists.txt', 'third-party/**', '.github/workflows/ci-windows.yml', 'package*.json', 'uv.lock', 'pyproject.toml', '.gitmodules']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +11,8 @@ concurrency:
   group: warpu-windows-${{ github.sha }}
   cancel-in-progress: false
 jobs:
+  preview:
+    uses: ./.github/workflows/warpu-ux.yml
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -44,7 +46,7 @@ jobs:
           persist-credentials: false
       - run: ./packaging/warpu/native/build.ps1 -TestOnly
   setup:
-    needs: [checks, windows, doctor]
+    needs: [checks, windows, doctor, preview]
     runs-on: windows-2025
     timeout-minutes: 18
     steps:

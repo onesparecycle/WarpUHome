@@ -23,9 +23,8 @@ internal sealed partial class Home {
                     }
                 }
             }
-            if(pair.Visible && (!live.Visible || GetChildAtPoint(live.Location)!=live ||
-                (hint.Visible && GetChildAtPoint(hint.Location)!=hint)))
-                throw new Exception("Status or setup hints obscured");
+            if(pair.Visible && (live.Visible || hint.Visible || !pin.Visible || !send.Visible))
+                throw new Exception("Mixed pairing and stream controls");
             image.Save("preview/"+name+".png",System.Drawing.Imaging.ImageFormat.Png);
         }
         foreach(var c in Controls.Cast<Control>().Concat(pair.Controls.Cast<Control>()).Concat(doctor.Controls.Cast<Control>())) {
@@ -56,18 +55,31 @@ internal sealed partial class Home {
                 {"requests",new object[]{new Map{{"id","fixture"},{"address","192.168.1.42"},{"name","Moonlight"}}}},
                 {"streams",new object[0]},{"paired",new object[0]}
             };
+            var request=state["requests"];
+            state["requests"]=new object[0];
             form.UpdateState(state);
             form.ShowPair();
-            form.SavePreview("04-pair");
+            form.SavePreview("04-wait");
+            state["requests"]=request;
+            form.UpdateState(state);
+            form.SavePreview("05-pair");
             if(!form.pin.Focused) throw new Exception("PIN did not receive focus");
             form.pin.Text="0123";
             if(!form.send.Enabled) throw new Exception("Valid PIN rejected");
             state["requests"]=new object[0];
             state["paired"]=new object[]{new Map{{"id","demo-87654321"},{"name","MacBook 12"}}};
+            form.UpdateState(state);
+            form.SavePreview("06-ready");
+            form.Hide();
             state["streams"]=new object[]{new Map{{"name","MacBook 12"},{"id",1},{"frames",500},{"codec",0},{"fps",60},{"width",1280},{"height",720},{"kbps",7000}}};
             form.UpdateState(state);
             if(form.pin.Text.Length!=0 || !form.forget.Enabled) throw new Exception("Stale PIN or inaccessible controls");
-            form.SavePreview("05-playing");
+            form.Show();
+            if(form.page!=Page.Playing || form.pin.Visible || !form.live.Visible) throw new Exception("Tray transition failed");
+            form.SavePreview("07-playing");
+            state["streams"]=new object[0];
+            form.UpdateState(state);
+            if(form.page!=Page.Ready) throw new Exception("Stream did not return to Ready");
         }
     }
 }

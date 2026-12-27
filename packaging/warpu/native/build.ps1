@@ -3,7 +3,7 @@ param([switch]$TestOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll /reference:System.Management.dll Home.cs
+& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /out:WarpUHome.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll /reference:System.Management.dll Home.cs Maintenance.cs
 if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
 function Invoke-Checked([string]$File, [string]$Arguments) {
   $task = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
@@ -41,6 +41,7 @@ if ($TestOnly) {
 Copy-Item ../../../warpu/lan/LICENSE "$payload/notices/WarpU-LAN-MIT"
 Copy-Item ../../../package-lock.cmake "$payload/notices/package-lock.cmake"
 Copy-Item WarpUHome.exe $payload
+& "$PSScriptRoot/../library/build.ps1" -OutputDirectory $payload
 $driver = "$payload\ViGEmBus.exe"
 Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 -Uri 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe' -OutFile $driver
 if ((Get-FileHash $driver).Hash -ne '89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a') { throw 'Unexpected ViGEmBus hash' }
