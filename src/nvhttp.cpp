@@ -42,6 +42,7 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+#include "warpu_profiles.h"
 #ifdef _WIN32
   #include "platform/windows/misc.h"
 #endif
@@ -172,7 +173,7 @@ namespace nvhttp {
       context.use_private_key_file(private_key_file, boost::asio::ssl::context::pem);
     }
 
-    std::function<int(SSL *)> verify;  ///< Callback that validates a client's TLS certificate after handshake.
+    std::function<int(SSL *, const std::shared_ptr<Request> &)> verify;  ///< Callback that validates a client's TLS certificate after handshake.
     std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> on_verify_failed;  ///< Handler used to return the pairing challenge when client verification fails.
 
   protected:
@@ -201,7 +202,7 @@ namespace nvhttp {
      */
     void handle_handshake(const std::shared_ptr<Session> &session, const SimpleWeb::error_code &ec) {
       if (!ec) {
-        if (verify && !verify(session->connection->socket->native_handle())) {
+        if (verify && !verify(session->connection->socket->native_handle(), session->request)) {
           this->write(session, on_verify_failed);
         } else {
           this->read(session);
@@ -602,6 +603,30 @@ namespace nvhttp {
     rebuild_client_cert_chain();
     return uuid;
   }
+
+#ifdef _WIN32
+  warpu_profiles::request_ids_t verified_requests;  ///< Protected by client_auth_mutex(). No association is based on user-supplied names or IP addresses.
+
+  /**
+   * @brief Select the profile of an authenticated request, checking its current pairing before use.
+   * @param request HTTPS launch or resume request.
+   * @return Identity-specific preset, stock, or legacy operation when profiles are absent.
+   */
+  int paired_profile(const req_https_t &request) {
+    std::string uuid;
+    {
+      std::lock_guard lock {client_auth_mutex()};
+      uuid = verified_requests.find(request);
+      const auto &devices = client_root.named_devices;
+      if (std::ranges::count(devices, uuid, &named_cert_t::uuid) != 1 || !std::ranges::any_of(devices, [&uuid](const auto &device) {
+            return device.enabled && device.uuid == uuid;
+          })) {
+        uuid.clear();
+      }
+    }
+    return warpu_profiles::load(platf::appdata() / "warpu-profiles-v1.txt", uuid);
+  }
+#endif
 
   /**
    * @brief Create launch session.
@@ -1552,6 +1577,11 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
+#ifdef _WIN32
+    if (platf::is_home_host()) {
+      launch_session->profile_pacing = paired_profile(request);
+    }
+#endif
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1667,6 +1697,11 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
+#ifdef _WIN32
+    if (platf::is_home_host()) {
+      launch_session->profile_pacing = paired_profile(request);
+    }
+#endif
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at
@@ -1830,7 +1865,7 @@ namespace nvhttp {
     http_server_t http_server;
 
     // Verify certificates after establishing connection
-    https_server.verify = [](SSL *ssl) {
+    https_server.verify = [](SSL *ssl, [[maybe_unused]] const req_https_t &verified_request) {
       crypto::x509_t x509 {
 #if OPENSSL_VERSION_MAJOR >= 3
         SSL_get1_peer_certificate(ssl)
@@ -1869,6 +1904,14 @@ namespace nvhttp {
         return verified;
       }
 
+#ifdef _WIN32
+      if (platf::is_home_host()) {
+        const auto device = std::ranges::find(client_root.named_devices, pem, &named_cert_t::cert);
+        if (device != client_root.named_devices.end() && device->enabled) {
+          verified_requests.bind(verified_request, device->uuid);
+        }
+      }
+#endif
       last_verified_client_cert = pem;
       last_verified_client_name = client_name;
       verified = 1;

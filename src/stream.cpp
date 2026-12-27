@@ -6,6 +6,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -36,6 +37,8 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
+#include "warpu_profiles.h"
+#include "warpu_sender_trace.h"
 
 constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
 constexpr int IDX_START_B = 1;  ///< Control-stream message index for the second stream-start packet.
@@ -524,6 +527,8 @@ namespace stream {
     struct {
       std::string ping_payload;  ///< Payload expected from video-channel ping packets.
 
+      std::size_t trace_ordinal = 0;  ///< Ephemeral sender-local ordinal used only when tracing.
+      int profile_pacing = warpu_profiles::legacy;  ///< Policy resolved for the authenticated launch.
       int pacing_preset = 0;  ///< Validated once before publishing the first video packet.
       std::uint64_t paced_frames = 0;  ///< Number of frames scheduled by the LAN policy.
       int lowseq;  ///< Next base sequence number for video RTP packets.
@@ -1706,6 +1711,9 @@ namespace stream {
       return;
     }
 
+    warpu::sender_trace_t trace {std::getenv("WARPU_SENDER_TRACE")};
+    warpu::sender_batch_t sample;
+    std::size_t next_trace_stream = 0;
     auto ratecontrol_next_frame_start = std::chrono::steady_clock::now();
 
     while (auto packet = packets->pop()) {
@@ -1713,6 +1721,10 @@ namespace stream {
         break;
       }
 
+      auto *frame = trace.begin();
+      if (frame) {
+        frame->start_us = trace.elapsed(std::chrono::steady_clock::now());
+      }
       frame_network_latency_logger.first_point_now();
 
       auto *session = packet->channel_data;
@@ -1830,12 +1842,26 @@ namespace stream {
         // without changing the order in which larger frames are encoded and sent.
         warpu::pacing_plan_t pacing {};
         const auto preset = session->video.pacing_preset;
+        const bool queued = (frame || (preset && fec_blocks_needed == 1)) && packets->peek();
         if (preset && fec_blocks_needed == 1) {
           const auto &mode = session->config.monitor;
-          pacing = warpu::plan(preset, mode.videoFormat, mode.width, mode.height, mode.framerate, encoded_bytes, packets->peek());
+          pacing = warpu::plan(preset, mode.videoFormat, mode.width, mode.height, mode.framerate, encoded_bytes, queued);
           if (pacing.window_us) {
             send_batch_size = std::min<size_t>(send_batch_size, pacing.batch_packets);
           }
+        }
+
+        if (frame) {
+          if (!session->video.trace_ordinal) {
+            session->video.trace_ordinal = ++next_trace_stream;
+          }
+          frame->stream = session->video.trace_ordinal;
+          frame->encoded_bytes = encoded_bytes;
+          frame->idr = packet->is_idr();
+          frame->blocks = fec_blocks_needed;
+          frame->preset = preset;
+          frame->window_us = pacing.window_us;
+          frame->queued = queued;
         }
 
         // Don't ignore the last ratecontrol group of the previous frame
@@ -1871,6 +1897,11 @@ namespace stream {
           // If video encryption is enabled, we allocate space for the encryption header before each shard
           auto shards = fec::encode(current_payload, blocksize, fecPercentage, session->config.minRequiredFecPackets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
           frame_fec_latency_logger.second_point_now_and_log();
+          if (frame) {
+            frame->data_packets += shards.data_shards;
+            frame->packets += shards.size();
+            frame->udp_bytes += static_cast<std::size_t>(shards.size()) * (shards.blocksize + shards.prefixsize);
+          }
 
           auto peer_address = session->video.peer.address();
           auto batch_info = platf::batched_send_info_t {
@@ -1937,6 +1968,13 @@ namespace stream {
             }
 
             if (x - next_shard_to_send + 1 >= send_batch_size || x + 1 == shards.size()) {
+              if (frame) {
+                sample = {};
+                sample.frame = frame->index;
+                if (pacing.window_us) {
+                  sample.pacing_due_us = trace.elapsed(pacing_start);
+                }
+              }
               // Do pacing within the frame.
               // Also trigger pacing before the first send_batch() of the frame
               // to account for the last send_batch() of the previous frame.
@@ -1950,6 +1988,9 @@ namespace stream {
                   timer->sleep_for(due - now);
                 }
 
+                if (frame) {
+                  sample.stock_due_us = trace.elapsed(due);
+                }
                 ratecontrol_group_packets_sent = 0;
               }
 
@@ -1958,8 +1999,15 @@ namespace stream {
               if (pacing.window_us && next_shard_to_send) {
                 const auto deadline = pacing_start + std::chrono::microseconds(pacing.due_us(next_shard_to_send, shards.size()));
                 const auto now = std::chrono::steady_clock::now();
-                if (now < deadline && !packets->peek()) {
-                  timer->sleep_for(deadline - now);
+                if (now < deadline) {
+                  if (!packets->peek()) {
+                    timer->sleep_for(deadline - now);
+                  } else if (frame) {
+                    sample.skipped = true;
+                  }
+                }
+                if (frame) {
+                  sample.pacing_due_us = trace.elapsed(deadline);
                 }
               }
 
@@ -1968,8 +2016,15 @@ namespace stream {
               batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
+              if (frame) {
+                sample.count = current_batch_size;
+                sample.call_us = trace.elapsed(std::chrono::steady_clock::now());
+              }
               // Use a batched send if it's supported on this platform
               if (!platf::send_batch(batch_info)) {
+                if (frame) {
+                  sample.fallback = true;
+                }
                 // Batched send is not available, so send each packet individually
                 BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
                 for (auto y = 0; y < current_batch_size; y++) {
@@ -1984,8 +2039,14 @@ namespace stream {
                     session->localAddress,
                   };
 
-                  platf::send(send_info);
+                  if (!platf::send(send_info) && frame) {
+                    ++sample.failed;
+                  }
                 }
+              }
+              if (frame) {
+                sample.return_us = trace.elapsed(std::chrono::steady_clock::now());
+                trace.record(*frame, sample);
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
 
@@ -2020,6 +2081,9 @@ namespace stream {
         });
 
         session->video.lowseq = lowseq;
+        if (frame) {
+          frame->complete = true;
+        }
         session->submitted.fetch_add(1, std::memory_order_relaxed);
       } catch (const std::exception &e) {
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
@@ -2028,6 +2092,19 @@ namespace stream {
     }
 
     shutdown_event->raise(true);
+    // Keep file creation and all formatting off the frame path.
+    if (trace.populated()) {
+      bool saved = false;
+      try {
+        const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+        saved = trace.save(platf::appdata() / ("warpu-sender-" + std::to_string(stamp)));
+      } catch (...) {
+        // Trace export is optional and must not prevent shutdown.
+      }
+      if (!saved) {
+        BOOST_LOG(warning) << "WarpU sender trace could not be saved"sv;
+      }
+    }
   }
 
   /**
@@ -2332,12 +2409,15 @@ namespace stream {
 
     // Enable local prioritization and QoS tagging on video traffic if requested by the client
     auto address = session->video.peer.address();
-    if (config::stream.warpu_pacing != 0) {
+    if (session->video.profile_pacing > 0 || config::stream.warpu_pacing != 0) {
       const auto peer = net::normalize_address(address).to_string();
       const auto &mode = session->config.monitor;
-      if (peer == config::stream.warpu_peer && net::from_address(peer) == net::LAN) {
-        session->video.pacing_preset = config::stream.warpu_pacing;
-      }
+      session->video.pacing_preset = warpu_profiles::choose(
+        session->video.profile_pacing,
+        config::stream.warpu_pacing,
+        peer == config::stream.warpu_peer,
+        net::from_address(peer) == net::LAN
+      );
       BOOST_LOG(info) << "WarpU LAN preset="sv << session->video.pacing_preset
                       << " mode="sv << mode.width << "x"sv << mode.height << " fps="sv << mode.framerate
                       << " codec="sv << mode.videoFormat << " packet="sv << session->config.packetsize;
@@ -2526,6 +2606,7 @@ namespace stream {
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
       session->display_name = launch_session.client_name;
+      session->video.profile_pacing = launch_session.profile_pacing;
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 

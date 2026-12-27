@@ -41,11 +41,14 @@ internal sealed partial class Home {
         using(var form=new Home()) {
             form.Show();
             form.SavePreview("01-start");
+            form.device.SelectedIndex=2;
+            form.SavePreview("01-tv");
             form.device.SelectedIndex=1;
             form.SavePreview("02-mac");
             form.ok=new[]{true,true,true,false,true,true};
             form.rows[1].Tag="quicksync";
-            form.DrawRows(); form.ShowChecks();
+            form.Hide(); form.DrawRows(); form.ShowChecks(); form.Show();
+            if(form.welcome.Visible || !form.doctor.Visible) throw new Exception("Hidden startup obscured diagnostics");
             form.SavePreview("03-driver");
             form.started=true;
             form.backend="quicksync";
