@@ -1,0 +1,50 @@
+---
+name: WarpU Auto Lab
+on:
+  push:
+    branches: [develop, 'lab/windows-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      WARPU_TOOLS: client-fixture/tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: onesparecycle/moonlight-wiiu
+          ref: a72204fc8f92d58d3b678597566e4b3205119d55
+          path: client-fixture
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            server
+            docs
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: |
+          python -m pip install -r tools/warpu_lab/requirements.txt
+          python -m unittest discover -s tools/warpu_lab -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WarpU-Auto-Lab
+          if-no-files-found: error
+          path: |
+            LICENSE
+            docs/warpu/auto-lab.md
+            tools/warpu_lab/*.py
+            tools/warpu_lab/requirements.txt
+            client-fixture/LICENSE
+            client-fixture/docs/qa.md
+            client-fixture/server/motion.html
+            client-fixture/tools/warpu_live.py
+            client-fixture/tools/warpu_qa.py
+            client-fixture/tools/optics.py
+            client-fixture/tools/autolab.py
+            client-fixture/tools/lab_target.py

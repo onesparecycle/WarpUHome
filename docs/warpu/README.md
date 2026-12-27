@@ -7,7 +7,7 @@ Keep the upstream capture, pairing, encryption and decoder paths as controls.
 - Use upstream for the unmodified Sunshine master snapshot. Advance only by fast-forward.
 - Use main for validated stable builds. Stage changes on develop.
 - [LAN experiment](../../warpu/lan/README.md) is independently buildable. The default
-  Sunshine sender is unchanged. No performance claim until real device tests.
+  sender stays active unless a LAN peer and preset match. See [Auto Lab](auto-lab.md) for paired measurements.
 - [Retro Lab](retro-lab.md) is deferred. Independent games, other host OSes and custom codecs
   are outside this milestone.
 

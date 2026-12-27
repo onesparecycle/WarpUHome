@@ -3,6 +3,7 @@ name: WarpU Home Windows comparison
 on:
   push:
     branches: [develop, 'lab/windows-*']
+    paths: ['src/**', 'src_assets/**', 'tests/**', 'warpu/lan/**', 'cmake/**', 'CMakeLists.txt', 'third-party/**', '.github/workflows/ci-windows.yml', 'package*.json', 'uv.lock', 'pyproject.toml', '.gitmodules']
   workflow_dispatch:
 permissions:
   contents: read
