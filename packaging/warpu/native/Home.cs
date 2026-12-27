@@ -243,7 +243,7 @@ internal sealed class Home : Form {
     void ClientHelp() {
         bool wii=device.Text.StartsWith("Wii U");
         string steps=wii?
-            "1. Choose the WarpU package for your Wii U homebrew environment.\r\n\r\n2. Back up your SD card. For a fresh install, copy the wiiu folder to the card root. For upgrades preserve your configuration and keys.\r\n\r\n3. Open WarpU, select this PC under Computers and press A to pair.":
+            "1. On Aroma choose the Aroma ZIP (.wuhb). For Homebrew Launcher choose the HBL ZIP (.rpx). Use only one package.\r\n\r\n2. Back up your SD card. For a fresh install, copy the wiiu folder to the card root. For upgrades preserve your configuration and keys.\r\n\r\n3. Open WarpU, select this PC under Computers and press A to pair.":
             "1. Install Moonlight on your "+device.Text+".\r\n\r\n2. Connect your controller to that device. On a Mac, use Bluetooth or USB.\r\n\r\n3. Open Moonlight on the same home network and select this PC.";
         if(MessageBox.Show(this,steps+"\r\n\r\nOpen the download page in your browser?","Get the client app",MessageBoxButtons.YesNo)==DialogResult.Yes)
             OpenPage(wii?"https://github.com/onesparecycle/moonlight-wiiu/releases":"https://moonlight-stream.org/");
@@ -413,13 +413,13 @@ internal sealed class Home : Form {
     }
     string Preflight() {
         return device.Text=="MacBook 12" ? "Connect your controller (for example a DualShock 4) to the Mac. Open Moonlight while we check this PC." :
-            device.Text=="Wii U TV" ? "Switch on the TV connected to Wii U. Open WarpU on your console and use the same home network as this PC." :
-            device.Text=="Wii U GamePad" ? "Open WarpU on Wii U. Keep the GamePad ready and connect to the same home network as this PC." :
+            device.Text=="Wii U TV" ? "Open WarpU on the same home network. For TV, press +, then ZR on Resolution and A to apply in the new client." :
+            device.Text=="Wii U GamePad" ? "Open WarpU on the same home network. For GamePad only, press +, then ZL on Resolution and A to apply in the new client." :
             "Connect your controller to the client and open Moonlight on the same home network.";
     }
     void Advice() {
         hint.Text=device.Text=="MacBook 12" ? "Connect your gamepad to the Mac (DS4 supported by compatible clients).\r\nIn Moonlight try 1280 × 720, H.264, 60 FPS, 7 Mbps." :
-            device.Text=="Wii U TV" ? "Select the TV in WarpU on your console.\r\nSuggested   /   1280 × 720   /   H.264   /   60 FPS   /   7 Mbps" :
+            device.Text=="Wii U TV" ? "On Wii U choose 1280 × 720 with GamePad only off.\r\nSuggested   /   1280 × 720   /   H.264   /   60 FPS   /   7 Mbps" :
             device.Text=="Wii U GamePad" ? "In WarpU press X on Home for games. Press A to play.\r\nGamePad   •   854 × 480   •   H.264   •   60 FPS   •   3.5 Mbps" :
             "Connect the gamepad to your client. Select this PC in Moonlight.\r\nStart with client defaults and choose an available game.";
     }
@@ -726,7 +726,7 @@ internal sealed class Home : Form {
         skip.Visible=canContinue;
         skip.Text=!ok[4] || !ok[5]?"Try anyway · PC may be unreachable":!ok[3]?"Continue without a gamepad":!ok[2]?"Continue without sound":!ok[1]?"Use software encoding":"Continue";
         heading.Text=ok.All(x=>x)?"PC checks complete":!ok[0]?"Connect a display":!ok[3]?"Set up your controller":"Check this PC";
-        detail.Text=!ok[0]?"Windows needs an active screen. Connect or wake the monitor and check again.":!ok[3]?"Windows needs a virtual controller to receive your gamepad input. Install or retry the driver below.":"Use the action beside a warning. Checking again restarts the host and stops ongoing streams.";
+        detail.Text=!ok[0]?"Windows needs an active screen. Connect or wake the monitor and check again.":!ok[3]?"Install or retry gamepad support. While idle, we check again after a successful install.":"Use the action beside a warning. Checking again restarts the host and stops ongoing streams.";
         result.Text=canContinue?"Checking again restarts the host.":"An active display and a working H.264 encoder are required.";
     }
     void ShowPair() {
@@ -811,14 +811,16 @@ internal sealed class Home : Form {
     }
     void DrawRows() {
         string backend=(string)rows[1].Tag;
-        fixes[3].Text=hasDriver?"Retry controller":"Install driver";
+        fixes[3].Text=hasDriver?"Retry controller":"Install gamepad driver";
+        check.BackColor=ok[3]?Color.FromArgb(9,100,93):BackColor;
+        check.ForeColor=ok[3]?Color.White:(dark?Mint:Teal);
         string[] labels={"Screen capture", "Video   /   " + (backend==""?"Unavailable":backend),
             sampleSeen?"Game audio captured":"Sound not confirmed",
             "Gamepad support","Home network","Windows Firewall"};
         for(int i=0;i<rows.Length;i++) {
             if(i==2 && !sampleSeen && ok[i]) {
-                rows[i].Text="Idle     Sound not confirmed";
-                rows[i].ForeColor=dark?Color.Gold:Color.SaddleBrown;
+                rows[i].Text="Idle     Test sound in game";
+                rows[i].ForeColor=dark?Color.LightGray:Color.DimGray;
                 fixes[i].Visible=false;
                 continue;
             }

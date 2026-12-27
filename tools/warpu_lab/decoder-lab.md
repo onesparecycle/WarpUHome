@@ -1,6 +1,6 @@
 # Local Wii U Decoder Lab
 
-Run these commands from the extracted Auto Lab archive using Python 3.13. This experiment runs on a Wii U with [the matching benchmark client](https://github.com/onesparecycle/moonlight-wiiu/tree/16e48506498a7fea233959dd28d528e9c09c241b). The host does not need to stream. The clips contain moving synthetic test patterns without sound. Do not mix the decoder CSVs with stream telemetry.
+Run these commands from the extracted Auto Lab archive using Python 3.13. This experiment runs on a Wii U with [the matching benchmark client](https://github.com/onesparecycle/moonlight-wiiu/tree/86eeede9bfc166308aa3c4ce78084e41a92918f5). The host does not need to stream. The clips contain moving synthetic test patterns without sound. Do not mix the decoder CSVs with stream telemetry.
 
 ## Ready-to-run Decoder 52 build
 
