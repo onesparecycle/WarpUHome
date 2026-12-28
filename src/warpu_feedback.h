@@ -73,7 +73,75 @@ namespace warpu {
       return adaptive && until_.load() > now.time_since_epoch().count();
     }
 
+    using network_t = std::array<std::uint32_t, 10>;  ///< Version, trial, sequence and transport counters.
+
+    /**
+     * @brief Consume observed FEC block outcomes independently of decoder statistics.
+     * @param payload Ten little-endian words from encrypted control.
+     * @param now Monotonic receive time.
+     * @return True for an accepted window.
+     */
+    bool accept_network(std::string_view payload, clock::time_point now) {
+      if (!trial || payload.size() != 40) {
+        return false;
+      }
+      network_t r {};
+      for (std::size_t i = 0; i < payload.size(); ++i) {
+        r[i / 4] |= static_cast<std::uint32_t>(static_cast<unsigned char>(payload[i])) << (8 * (i % 4));
+      }
+      if (r[0] != 1 || r[1] != trial || !r[2] || r[3] > 200000 || r[4] > r[3] || r[5] > r[3] - r[4] || r[6] > 1000 || r[7] > 1000 || r[8] > 1000000 || r[9] > 1000 || (!r[9] && r[8])) {
+        return false;
+      }
+      std::scoped_lock lock {mutex_};
+      const auto elapsed = now - network_time_;
+      if (r[2] <= network_[2] || (network_[2] && elapsed < std::chrono::milliseconds {500})) {
+        return false;
+      }
+      if (r[2] != network_[2] + 1 || elapsed >= std::chrono::seconds {2}) {
+        bad_ = good_ = 0;
+      }
+      if (elapsed >= std::chrono::seconds {3}) {
+        rate_ = 100;
+      }
+      network_ = r;
+      network_time_ = now;
+      // IDR demand alone can also indicate a decoder reset. Count it for diagnostics only.
+      const bool pressure = r[5] || r[6] || (r[3] >= 100 && 100 * r[4] >= 3 * r[3]);
+      const bool clean = r[3] >= 100 && !r[5] && !r[6] && !r[7] && 100 * r[4] < r[3];
+      bad_ = pressure ? bad_ + 1 : 0;
+      good_ = clean ? good_ + 1 : 0;
+      if (bad_ >= 2) {
+        rate_ = rate_ > 70 ? rate_ - 10 : 60;
+        bad_ = 0;
+      } else if (good_ >= 6) {
+        rate_ = rate_ < 95 ? rate_ + 5 : 100;
+        good_ = 0;
+      }
+      return true;
+    }
+
+    /// @brief Read current block measurements, clearing stale observations.
+    /// @param now Time of query.
+    /// @return Last recent network window, or zeroes.
+    network_t network(clock::time_point now) const {
+      std::scoped_lock lock {mutex_};
+      return now - network_time_ < std::chrono::seconds {3} ? network_ : network_t {};
+    }
+
+    /// @brief Read requested NVENC budget, always relative to original bitrate.
+    /// @param now Time of encode.
+    /// @return Percentage in [60,100], reverting to baseline after silence.
+    unsigned bitrate_percent(clock::time_point now) const {
+      std::scoped_lock lock {mutex_};
+      return now - network_time_ < std::chrono::seconds {3} ? rate_ : 100;
+    }
+
   private:
+    network_t network_ {};  ///< Latest validated network window.
+    clock::time_point network_time_ {};  ///< Time of last transport report.
+    unsigned rate_ {100};  ///< Requested percentage of the initial rate.
+    unsigned bad_ {}, good_ {};  ///< Runs of high loss and clean windows.
+
     mutable std::mutex mutex_;  ///< Protect the report and hysteresis state.
     report_t last_ {};  ///< Latest validated client window.
     clock::time_point received_ {};  ///< Last reception timestamp.

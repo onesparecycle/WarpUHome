@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  WARPU_DECODER_CLIENT: 85f79fabba324c1740f0a789624fae4e95b6ac90
+  WARPU_DECODER_CLIENT: c8237222285cabb301af86b39b05c9f87baa4289
 jobs:
   decoder-client:
     runs-on: ubuntu-24.04
@@ -101,6 +101,7 @@ jobs:
             client-fixture/tools/warpu_qa.py
             client-fixture/tools/optics.py
             client-fixture/tools/autolab.py
+            client-fixture/tools/color_decision.py
             client-fixture/tools/lab_target.py
             client-fixture/tools/decoder_fixtures.py
             client-fixture/tools/decoder_report.py

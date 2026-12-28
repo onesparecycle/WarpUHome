@@ -54,7 +54,16 @@ internal sealed class Home : Form {
     readonly Button[] fixes = new Button[6];
     Process host;
     internal string DisplayStream { get; private set; }
-    internal bool HostAlive { get { return host!=null && !host.HasExited; } }
+    internal bool ManualDisplayAllowed { get; private set; }
+    internal long DisplayClock { get { return startupClock.ElapsedMilliseconds; } }
+    long displayStatusAt=-1;
+    internal bool StatusAfter(long threshold) {
+        return !stopping && displayStatusAt>threshold && DisplayClock-displayStatusAt<10000;
+    }
+    internal bool HostAlive { get { return StatusAfter(-1) && host!=null && !host.HasExited; } }
+    void ClearDisplay() {
+        displayStatusAt=-1; DisplayStream=null; ManualDisplayAllowed=false;
+    }
     string[] ids = new string[0];
     bool busy, stopping, started, repairing;
     bool[] ok;
@@ -444,6 +453,13 @@ internal sealed class Home : Form {
             return compact?"  ·  Incomplete Wii U data":"\r\nWii U measurement incomplete. Some samples were lost.";
         if(!s.ContainsKey("client_fps")) return "";
         string fps="Wii U   "+s["client_fps"]+" FPS";
+        string[] transport={"network_window","data_shards","fec_repaired","fec_residual","frame_gaps","idr_requests","frame_jitter_us","jitter_samples"};
+        if(transport.All(s.ContainsKey) && Convert.ToInt64(s["network_window"])==Convert.ToInt64(s["feedback_window"])) {
+            if(compact && (Convert.ToInt64(s["fec_residual"])>0 || Convert.ToInt64(s["frame_gaps"])>0)) fps+="  ·  Packet loss";
+            if(!compact) fps+="\r\nFEC repaired "+s["fec_repaired"]+" / "+s["data_shards"]+" data shards    ·    Missing "+s["fec_residual"]+
+                "\r\nFrame gaps "+s["frame_gaps"]+"    ·    IDR requests "+s["idr_requests"]+"    ·    Jitter "+
+                (Convert.ToInt64(s["jitter_samples"])>0 ? (Convert.ToDouble(s["frame_jitter_us"])/1000).ToString("0.0")+" ms" : "unavailable");
+        }
         if(compact) return "  ·  "+fps;
         string[] fields={"decoded","decode_p95_us","queue_us","audio_peak_ms","assembly_us","draw_us","sample_ms","client_drops","decoder_errors"};
         if(!fields.All(s.ContainsKey)) return "\r\n"+fps+"   ·   Detailed measurements unavailable";
@@ -456,7 +472,10 @@ internal sealed class Home : Form {
     void ShowActivity(Map state) {
         var streams=Items(state,"streams").Cast<Map>().ToArray();
         streaming=streams.Length>0;
-        DisplayStream=streams.Length==1 ? streams[0]["id"]+"/"+streams[0]["width"]+"/"+streams[0]["height"]+"/"+streams[0]["fps"] : null;
+        object allowed,requested;
+        displayStatusAt=state.TryGetValue("_local_request_ms",out requested) && requested is long ? (long)requested : -1;
+        ManualDisplayAllowed=state.TryGetValue("display_manual_allowed",out allowed) && Object.Equals(allowed,true);
+        DisplayStream=ManualDisplayAllowed && streams.Length==1 ? streams[0]["id"]+"/"+streams[0]["width"]+"/"+streams[0]["height"]+"/"+streams[0]["fps"] : null;
         var active=streams.OrderByDescending(x=>Convert.ToInt64(x["frames"])).FirstOrDefault();
         if(active!=null) {
             if(!streamVisible && started && page==Page.Doctor && !repairing && ok!=null) ShowPair();
@@ -969,18 +988,22 @@ internal sealed class Home : Form {
         var current=host;
         if(current==null || current.HasExited) throw new IOException("Host stopped. Check for another Sunshine instance.");
         string wire=String.Concat(json.Serialize(request).Select(c=>c<128?c.ToString():"\\u"+((int)c).ToString("x4")));
+        long requested=DisplayClock;
         current.StandardInput.WriteLine(wire);
         var read=current.StandardOutput.ReadLineAsync();
         if(await Task.WhenAny(read,Task.Delay(60000))!=read) throw new IOException("Host did not respond. Check the graphics driver.");
         var response=await read;
         if(response==null) throw new EndOfStreamException("Host stopped. Check for another Sunshine instance and inspect sunshine.log.");
-        return (Map)json.DeserializeObject(response);
+        var state=(Map)json.DeserializeObject(response);
+        // Measure from request start. A slow reply cannot renew an expired display lease.
+        if(Object.Equals(request,"status")) state["_local_request_ms"]=current==host && !stopping ? requested : -1;
+        return state;
     }
     void Failure(Exception e) {
         CloseFindPC();
         bool uncertain=host!=null && !host.HasExited;
         bool crashed=host!=null && (host.HasExited || e is EndOfStreamException) && !stopping;
-        pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false; DisplayStream=null;
+        pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false; ClearDisplay();
         live.Visible=hint.Visible=false;
         if(crashed && RetryAllowed(DateTime.UtcNow)) {
             waitingRetry=true;
@@ -1060,7 +1083,7 @@ internal sealed class Home : Form {
         finally { busy=false; device.Enabled=nameBox.Enabled=true; pending.Enabled=ids.Length>0; ValidatePin(); }
     }
     async Task StopHost() {
-        timer.Stop();
+        ClearDisplay(); timer.Stop();
         var old=host;
         if(old==null) return;
         try {
@@ -1108,6 +1131,10 @@ internal sealed class Home : Form {
         sample["feedback_window"]=1;
         if(!Playback(sample,true).Contains("59 FPS")) return 72;
         if(!Playback(sample,false).Contains("unavailable")) return 74;
+        foreach(string key in new[]{"network_window","data_shards","fec_repaired","fec_residual","frame_gaps","idr_requests","frame_jitter_us","jitter_samples"}) sample[key]=1;
+        if(!Playback(sample,true).Contains("Packet loss") || !Playback(sample,false).Contains("FEC repaired")) return 75;
+        sample["network_window"]=2;
+        if(Playback(sample,true).Contains("Packet loss")) return 76;
         sample["telemetry_lost"]=1;
         if(Playback(sample,true).Contains("FPS")) return 73;
         Profiles.SelfTest();
@@ -1168,9 +1195,32 @@ internal sealed class Home : Form {
             info["streams"]=new object[]{new Map{{"id",1},{"name","MacBook"},{"frames",14},{"codec",0},{"fps",60},{"width",1280},{"height",720},{"kbps",7000}}};
             form.UpdateState(info);
             if(!form.streaming || !form.live.Text.Contains("1280") || form.firstVideo<0) return 22;
+            if(form.DisplayStream!=null || form.StatusAfter(-1)) return 75;
+            foreach(object denied in new object[]{ false, "true", 1, null }) {
+                info["display_manual_allowed"]=denied;
+                form.ShowActivity(info);
+                if(form.DisplayStream!=null) return 76;
+            }
+            info["display_manual_allowed"]=true;
+            form.ShowActivity(info);
+            if(form.DisplayStream!="1/1280/720/60") return 77;
+            var stream=((object[])info["streams"])[0];
+            info["streams"]=new object[]{stream,stream};
+            form.ShowActivity(info);
+            if(form.DisplayStream!=null) return 78;
+            info["_local_request_ms"]=form.DisplayClock;
+            form.ShowActivity(info);
+            if(form.StatusAfter(form.displayStatusAt) || !form.StatusAfter(-1)) return 79;
+            form.stopping=true;
+            if(form.StatusAfter(-1)) return 80;
+            form.stopping=false;
+            form.displayStatusAt=form.DisplayClock-10000;
+            if(form.StatusAfter(form.displayStatusAt-1)) return 81;
+            form.ClearDisplay();
+            if(form.StatusAfter(-1) || form.ManualDisplayAllowed) return 82;
             info["streams"]=new object[0];
             form.UpdateState(info);
-            if(form.streaming || form.live.Text.Contains("1280")) return 23;
+            if(form.streaming || form.live.Text.Contains("1280") || form.DisplayStream!=null) return 23;
         }
         return 0;
     }

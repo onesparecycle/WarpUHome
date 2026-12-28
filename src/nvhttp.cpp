@@ -336,6 +336,7 @@ namespace nvhttp {
     if (trial) {
       session.feedback_trial = trial;
       tree.put("root.WarpUTrialID", trial);
+      tree.put("root.WarpUNetwork", 1);
     }
   }
 

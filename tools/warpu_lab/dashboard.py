@@ -407,7 +407,7 @@ class Dashboard:
             return
         self.screen("Wii U decoder benchmark")
         self.line("01    /    PREPARE THE SD CARD")
-        self.line("Test local hardware before streaming. Stage the 13 verified clips in a new folder. Copy only the decoder folder to a matching WarpU installation.")
+        self.line("Test local hardware before streaming. Stage the 19 verified clips in a new folder. Copy only the decoder folder to a matching WarpU installation.")
         tool = [str(PYTHON), "-B", str(HERE / "decoder_lab.py")]
 
         def pack():
@@ -430,7 +430,7 @@ class Dashboard:
         self.button("Prepare clips", pack)
         self.button("Read benchmark instructions", lambda: self.guide(HERE / "decoder-lab.md"))
         self.line("02    /    RUN ON THE CONSOLE")
-        self.line("Turn Live off on Wii U. From Home, press Down, ZR, then Plus.\nPress X for 28 cases. Repeat three times and import the CSV files.")
+        self.line("Turn Live off on Wii U. From Home, press Down, ZR, then Plus.\nPress Y for three runs of 52 cases. Import the three CSV files shown on screen.")
         self.button("Import measurements", report)
         self.button("Back", lambda: None if self.busy else self.setup())
 

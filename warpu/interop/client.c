@@ -8,6 +8,7 @@
 // local includes
 #include "home_feedback.h"
 #include "home_mode.h"
+#include "home_network.h"
 #include "metrics.c"
 
 /// @brief Emit sixteen control windows and a short trace with missing and delayed frames.
@@ -21,6 +22,14 @@ int main(void) {
     assert(home_feedback_pack(w, trial, &last, buf));
     assert(!home_feedback_pack(w, trial, &last, buf));
     assert(fwrite(buf, 1, 56, stdout) == 56);
+  }
+  HomeNetwork transport = {0};
+  for (unsigned i=1;i<=56;i++) {
+    unsigned char net[40];
+    home_network_block(&transport, 500, i<=8 ? 480 : 500, i>2);
+    home_network_frame(&transport,i,i*1500,i*17);
+    home_network_pack(&transport,trial,i,net);
+    assert(fwrite(net,1,40,stdout)==40);
   }
   atomic_store(&fake_us, 5000000000ULL);
   metrics_start(0, 2, 854, 480, 60, 3500, 1392);

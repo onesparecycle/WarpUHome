@@ -22,12 +22,12 @@ class DecoderTests(unittest.TestCase):
         from decoder_report import HEADER
 
         entries = decoder.catalog(decoder.CLIENT)
-        self.assertEqual(len(entries), 13)
+        self.assertEqual(len(entries), 19)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             decoder.pack(decoder.CLIENT, root / "sd")
             clips = list((root / "sd/wiiu/apps/warpu/decoder").glob("*.wdb"))
-            self.assertEqual(len(clips), 13)
+            self.assertEqual(len(clips), 19)
             source = root / "series"
             (source / decoder.INCLUDE).parent.mkdir(parents=True)
             (source / decoder.INCLUDE).write_bytes((decoder.CLIENT / decoder.INCLUDE).read_bytes())
@@ -53,12 +53,23 @@ class DecoderTests(unittest.TestCase):
                                                  1800000 + series, "ok"])
             result = decoder.report(source, files)
             self.assertFalse(result["preliminary"])
-            self.assertEqual(len(result["summary"]), 28)
+            self.assertEqual(len(result["summary"]), 52)
             self.assertEqual(result["summary"][0]["worst_step_p99_us"], 10000)
-            self.assertNotIn("median_wall_fps", result["summary"][-6])
+            failed, = (case for case in result["summary"] if "decode" in case["statuses"])
+            self.assertEqual((failed["clip"], failed["mode"]), ("1080p60-c1s1r1", "tv"))
+            self.assertNotIn("median_wall_fps", failed)
             with self.assertRaisesRegex(ValueError, "Repeated CSV"):
                 decoder.report(source, [files[0]] * 3)
             rows = files[0].read_text().splitlines()
+            copy = root / "copy.csv"
+            copy.write_text("\n".join(rows).replace(",1080,", ",01080,"), encoding="utf-8-sig")
+            with self.assertRaisesRegex(ValueError, "Repeated CSV"):
+                decoder.report(source, [files[0], files[1], copy])
+            standard = root / "standard.csv"
+            standard.write_text("\n".join([rows[0]] + [line for line in rows[1:] if "-c1s1r1," in line]))
+            self.assertEqual(len(decoder.report(source, [standard])["summary"]), 44)
+            with self.assertRaisesRegex(ValueError, "mix"):
+                decoder.report(source, [files[0], files[1], standard])
             files[0].write_text("\n".join(rows[:-1]))
             with self.assertRaisesRegex(ValueError, "Incomplete"):
                 decoder.report(source, [files[0]])
@@ -73,25 +84,19 @@ class DecoderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "CRC"):
                 decoder.catalog(source)
 
-    @unittest.skipUnless((decoder.CLIENT / "tests/autolab/decoder.c").exists(), "needs full client")
-    def test_expanded_source_contract(self):
-        from unittest.mock import patch
-
-        source = {}
-        for file in ("tests/autolab/decoder.c", "src/wiiu/decoder_view.h"):
-            source["Desktop/" + file] = (decoder.CLIENT / file).read_bytes()
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "generated"
-            # Exercise all table names with tiny controlled AUDs. The CI build
-            # separately verifies the full real x264 streams with FFmpeg.
-            with patch("decoder_fixtures.encode", return_value=b"\0\0\0\5\0\0\0\1\x09" * 60):
-                decoder.generate(root)
-            output = decoder.expanded_files(source, root)
-            clips = [key for key in output if key.endswith(".wdb")]
-            self.assertEqual(len(clips), 19)
-            self.assertIn(b"Decoder 52", output["Desktop/src/wiiu/decoder_view.h"])
-            self.assertIn(b"bench.completed==52", output["Desktop/tests/autolab/decoder.c"])
-            self.assertIn(b"bench.failed==44", output["Desktop/tests/autolab/decoder.c"])
-            source["Desktop/src/wiiu/decoder_view.h"] = b"changed by client"
-            with self.assertRaisesRegex(ValueError, "Reconcile updated"):
-                decoder.expanded_files(source, root)
+    @unittest.skipUnless((decoder.CLIENT / decoder.INCLUDE).exists(), "needs pinned client")
+    def test_kit_preserves_client(self):
+        root = decoder.CLIENT
+        source = {"Desktop/" + path.relative_to(root).as_posix(): path.read_bytes()
+                  for path in [root / decoder.INCLUDE, *(root / decoder.SAMPLES).glob("*.wdb")]}
+        output = decoder.kit_files(source, root)
+        self.assertEqual(output.keys() - source.keys(),
+                         {"Desktop/tools/decoder_lab.py", "Desktop/docs/decoder-lab.md"})
+        self.assertTrue(all(output[key] == data for key, data in source.items()))
+        name = next(key for key in source if key.endswith(".wdb"))
+        source[name] = b"unexpected"
+        with self.assertRaisesRegex(ValueError, "differs"):
+            decoder.kit_files(source, root)
+        del source[name]
+        with self.assertRaisesRegex(ValueError, "Unexpected decoder media"):
+            decoder.kit_files(source, root)

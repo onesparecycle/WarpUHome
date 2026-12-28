@@ -1221,6 +1221,11 @@ namespace stream {
    * @param server RTSP server instance handling the request.
    */
   void controlBroadcastThread(control_server_t *server) {
+    server->map(0x55a2, [](session_t *session, const std::string_view &payload) {
+      if (session->config.controlProtocolType == 13) {
+        session->playback.accept_network(payload, std::chrono::steady_clock::now());
+      }
+    });
     server->map(0x55a1, [](session_t *session, const std::string_view &payload) {
       if (session->config.controlProtocolType == 13) {
         session->playback.accept(payload, std::chrono::steady_clock::now());
@@ -2489,7 +2494,16 @@ namespace stream {
       const auto &mode = session.config.monitor;
       const auto now = std::chrono::steady_clock::now();
       const auto r = session.playback.snapshot(now);
+      const auto net = session.playback.network(now);
       return {
+        {"network_window", net[2]},
+        {"data_shards", net[3]},
+        {"fec_repaired", net[4]},
+        {"fec_residual", net[5]},
+        {"frame_gaps", net[6]},
+        {"idr_requests", net[7]},
+        {"frame_jitter_us", net[8]},
+        {"jitter_samples", net[9]},
         {"feedback_window", r[2]},
         {"client_fps", r[3]},
         {"decode_p95_us", r[4]},

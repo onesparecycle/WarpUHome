@@ -126,6 +126,7 @@ internal static class Headless {
         public Func<ScreenState> Sample=Read;
         public Func<string,Mode,bool,bool> Set=Change;
         public Func<bool> Local=Unlocked;
+        public Func<bool> Confirm=ConfirmOwner;
         public ScreenState Before;
         public Mode Wanted;
         public bool Owns;
@@ -135,7 +136,7 @@ internal static class Headless {
         }
         public bool Apply() {
             if(Before==null || Wanted.Width==0 || Before.Current.Same(Wanted) || !Local() ||
-                !Set(Before.Name,Before.Current,true) || !Set(Before.Name,Wanted,true)) return false;
+                !Set(Before.Name,Before.Current,true) || !Set(Before.Name,Wanted,true) || !Confirm()) return false;
             var now=Sample();
             if(now==null || !now.Matches(Before.Key,Before.Current) || !Local()) return false;
             Owns=true;
@@ -154,9 +155,15 @@ internal static class Headless {
     }
 
     // A hung UI cannot renew the lease. Closing its stdin pipe also revokes it.
-    static string Next() {
+    static string Next(int timeout=5000) {
         var line=Task.Run(()=>Console.ReadLine());
-        return line.Wait(5000)?line.Result:null;
+        return line.Wait(timeout)?line.Result:null;
+    }
+    static bool ConfirmOwner() {
+        // A queued launch command cannot authorize a mode write by itself.
+        Console.WriteLine("ready");
+        Console.Out.Flush();
+        return Next(10000)=="confirm";
     }
     internal static int Watch() {
         bool first;
@@ -167,7 +174,8 @@ internal static class Headless {
             try {
                 string stream=Next(), key=Next();
                 if(stream=="pipe-test" && key=="no-display") {
-                    Console.WriteLine("ready");
+                    if(!ConfirmOwner()) return 4;
+                    Console.WriteLine("active");
                     Console.Out.Flush();
                     return Next()=="keep" && Next()==null?0:4;
                 }
@@ -210,7 +218,8 @@ internal static class Headless {
             Task<string> message=null;
             string bound=null;
             ScreenState shown=null;
-            bool ending=false;
+            bool ending=false,confirmed=false;
+            long readyAt=-1;
             Action release=delegate {
                 if(child==null || ending) return;
                 ending=true;
@@ -231,14 +240,30 @@ internal static class Headless {
                         } else {
                             if(!ending) {
                                 if(!home.HostAlive || home.DisplayStream!=bound) release();
-                                else {
-                                    child.StandardInput.WriteLine("keep");
-                                    if(message.Status==TaskStatus.RanToCompletion && message.Result=="active")
+                                else if(message.IsCompleted) {
+                                    if(message.Status!=TaskStatus.RanToCompletion) release();
+                                    else if(!confirmed && message.Result=="ready") {
+                                        // Require a new host request after the driver checks, even on a slow tray timer.
+                                        if(readyAt<0) readyAt=home.DisplayClock;
+                                        if(home.StatusAfter(readyAt)) {
+                                            child.StandardInput.WriteLine("confirm");
+                                            confirmed=true;
+                                            message=child.StandardOutput.ReadLineAsync();
+                                        }
+                                    } else if(confirmed && message.Result=="active") {
+                                        child.StandardInput.WriteLine("keep");
                                         status.Text="Temporary mode verified. Disconnect to restore.";
+                                    } else release();
                                 }
                             }
                             return;
                         }
+                    }
+                    if(!home.HostAlive || !home.ManualDisplayAllowed) {
+                        shown=null;
+                        info.Text=!home.HostAlive?"Waiting for a fresh host status.":
+                            "Manual mode requires Sunshine display automation to be disabled and a compatible WarpU Home host.";
+                        return;
                     }
                     shown=Read();
                     bound=home.DisplayStream;
@@ -258,7 +283,7 @@ internal static class Headless {
                 apply.Enabled=false;
                 try {
                     child=StartHelper();
-                    ending=false;
+                    ending=false; confirmed=false; readyAt=-1;
                     message=child.StandardOutput.ReadLineAsync();
                     child.StandardInput.WriteLine(bound);
                     child.StandardInput.WriteLine(shown.Token);
@@ -279,14 +304,19 @@ internal static class Headless {
     }
 
     internal static void SelfTest() {
-        using(var helper=StartHelper()) {
+        foreach(bool confirm in new[]{ false,true }) using(var helper=StartHelper()) {
             helper.StandardInput.WriteLine("pipe-test");
             helper.StandardInput.WriteLine("no-display");
             var ready=helper.StandardOutput.ReadLineAsync();
             if(!ready.Wait(10000) || ready.Result!="ready") throw new Exception("Display watchdog handshake");
-            helper.StandardInput.WriteLine("keep");
+            if(confirm) {
+                helper.StandardInput.WriteLine("confirm");
+                var active=helper.StandardOutput.ReadLineAsync();
+                if(!active.Wait(10000) || active.Result!="active") throw new Exception("Display watchdog confirmation");
+                helper.StandardInput.WriteLine("keep");
+            }
             helper.StandardInput.Close();
-            if(!helper.WaitForExit(10000) || helper.ExitCode!=0) throw new Exception("Display watchdog disconnect");
+            if(!helper.WaitForExit(10000) || helper.ExitCode!=(confirm?0:4)) throw new Exception("Display watchdog disconnect");
         }
         var path=new Path { Technology=17,Rotation=1,Available=1,Flags=1 };
         if(!Eligible(1,path) || Eligible(2,path) || Eligible(0,path)) throw new Exception("Display count policy");
@@ -309,6 +339,9 @@ internal static class Headless {
         };
         if(lease.Apply() || writes!=0) throw new Exception("Driver refusal");
         reject=false;
+        lease.Confirm=()=>false;
+        if(lease.Apply() || writes!=0 || lease.Owns) throw new Exception("Owner disconnected before confirmation");
+        lease.Confirm=()=>true;
         lease.Local=()=>false;
         if(lease.Apply() || writes!=0) throw new Exception("Locked session");
         lease.Local=()=>true;

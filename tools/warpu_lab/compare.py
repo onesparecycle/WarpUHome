@@ -318,15 +318,34 @@ def optical(tools, movie):
         and sum(d > step * 1.6 for d in steps) < 0.01 * len(steps),
         "Use original 120/240 fps footage with continuous timestamps",
     )
+    return optical_metrics(tracker, step)
+
+
+def optical_metrics(tracker, step):
+    """Measure common transitions using WarpU's filtered camera sample indices."""
     report = tracker.report(step)
     require(
         report.get("valid") and report["matched"] >= 75,
         "Need both screens in focus and at least 75 common IDs",
     )
-    left, right = tracker.times
-    delays = [
-        (right[i][0] - left[i][0]) * 1000 for i in left if i in right and 2 <= i <= 109
-    ]
+    require(report["interval_ms"], "No continuous display intervals observed")
+
+    def transitions(samples):
+        # The pinned 3.9.8 tracker filters out out-of-order IDs. A read after a
+        # tracking gap cannot establish when the new picture first appeared.
+        visible, _ = tracker._timeline(samples)
+        ids = list(visible)
+        times = {}
+        for prev, current in zip(ids, ids[1:-1]):
+            start = visible[current][0]
+            if (start == visible[prev][-1] + 1 and
+                    0 < samples[start][0] - samples[start - 1][0] <= 1.6 * step):
+                times[current] = samples[start][0]
+        return times
+
+    left, right = map(transitions, tracker.samples)
+    delays = [(right[i] - left[i]) * 1000 for i in left if i in right]
+    require(len(delays) >= 75, "Need 75 common transitions without camera gaps")
     require(statistics.median(delays) >= 0, "Expected host on the left")
 
     def p95(values):

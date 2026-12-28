@@ -61,6 +61,7 @@ namespace warpu::home {
     state["upnp"] = config::sunshine.flags.test(config::flag::UPNP);
     state["pacing"] = config::stream.warpu_pacing;
     state["streams"] = rtsp_stream::active_streams();
+    state["display_manual_allowed"] = config::video.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled;
     state["port"] = net::map_port(nvhttp::PORT_HTTP);
     state["ips"] = nlohmann::json::array();
     state["paired"] = nlohmann::json::array();

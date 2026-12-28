@@ -178,6 +178,29 @@ Creating encoder [h264_nvenc]
         )
         self.assertEqual(lab.summary(path)["presented_fps"], 59)
 
+    def test_optical_indices(self):
+        class Tracker:
+            def __init__(self):
+                self.samples = [[(i / 120, i // 2 + 1) for i in range(220)],
+                                [((i + 2) / 120, i // 2 + 1) for i in range(220)]]
+
+            def report(self, step):
+                return dict(valid=True, matched=108, interval_ms=[16.67],
+                            missing_ids=[], longer_holds_ms={})
+
+            def _timeline(self, samples):
+                visible = {}
+                for index, (_, value) in enumerate(samples):
+                    if value is not None:
+                        visible.setdefault(value, []).append(index)
+                return visible, 0
+
+        tracker = Tracker()
+        self.assertAlmostEqual(lab.optical_metrics(tracker, 1 / 120)["screen_median_ms"], 1000 / 60)
+        tracker.samples[1][::2] = [(i / 60, None) for i in range(110)]
+        with self.assertRaisesRegex(ValueError, "common transitions"):
+            lab.optical_metrics(tracker, 1 / 120)
+
     @unittest.skipUnless(os.getenv("WARPU_TOOLS"), "external camera fixture")
     def test_movie(self):
         import sys

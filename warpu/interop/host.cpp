@@ -31,6 +31,24 @@ int main() {
     assert(r[2] == unsigned(i) && r[3] == 59 && r[4] == 11777 && r[6] == 41 && r[9] == unsigned(i == 13) && r[10] == 59 && r[11] == 3200 && r[12] == 2000 && r[13] == 1010);
     assert(f.snapshot(now + std::chrono::seconds(3))[2] == 0);
   }
+  for (unsigned i=1;i<=56;i++) {
+    std::string packet(40,0);
+    assert(std::cin.read(packet.data(),40));
+    const auto now=warpu::feedback_t::clock::time_point{std::chrono::seconds(100+i)};
+    assert(!other.accept_network(packet,now));
+    assert(!f.accept_network(packet.substr(1),now));
+    auto invalid=packet;
+    invalid[23]=1;
+    assert(!f.accept_network(invalid,now));
+    assert(f.accept_network(packet,now));
+    assert(!f.accept_network(packet,now));
+    const auto n=f.network(now);
+    assert(n[3]==500 && n[4]==(i>2 && i<=8 ? 20u : 0u) && n[5]==(i<=2 ? 20u : 0u));
+    assert(n[8]==(i>1 ? 333u : 0u));
+    assert(f.bitrate_percent(now)==(i<=8 ? 100-10*(i/2) : 60+5*((i-8)/6)));
+    assert(f.bitrate_percent(now+std::chrono::seconds(3))==100);
+    assert(f.network(now+std::chrono::seconds(3))[2]==0);
+  }
   assert(std::cin.peek() == std::char_traits<char>::eof());
   warpu::sender_trace_t trace {"1", 64, 64};
   for (unsigned i = 1; i <= 64; i++) {
