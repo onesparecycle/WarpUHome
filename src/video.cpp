@@ -38,6 +38,7 @@ extern "C" {
 #include "sync.h"
 #include "video.h"
 #include "video_capture_groups.h"
+#include "warpu_bitrate.h"
 
 #ifdef _WIN32
 extern "C" {
@@ -2310,13 +2311,10 @@ namespace video {
       sw_fmt = AV_PIX_FMT_YUV420P;
     }
 
-    // Allow up to 1 retry to apply the set of fallback options.
-    //
-    // Note: If we later end up needing multiple sets of
-    // fallback options, we may need to allow more retries
-    // to try applying each set.
+    // One optional shaped attempt, then the original primary and fallback attempts.
+    bool try_shaping = config.warpu_shape_qsv || config.warpu_shape_amf;
     avcodec_ctx_t ctx;
-    for (int retries = 0; retries < 2; retries++) {
+    for (int retries = 0; retries < 2;) {
       ctx.reset(avcodec_alloc_context3(codec));
       ctx->width = config.width;
       ctx->height = config.height;
@@ -2559,9 +2557,28 @@ namespace video {
       // Allow the encoding device a final opportunity to set/unset or override any options
       encode_device->init_codec_options(ctx.get(), &options);
 
+      warpu::frame_limit_t limit {};
+      if (try_shaping) {
+        try_shaping = false;
+        limit = warpu::frame_limit(video_format.name, config.warpu_shape_qsv, config.warpu_shape_amf, bitrate, config.framerate, config::video.amd.amd_max_au_size.value_or(0));
+        if (limit.option && (!ctx->priv_data || !av_opt_find(ctx->priv_data, limit.option, nullptr, 0, 0) || av_dict_set_int(&options, limit.option, limit.value, 0) < 0)) {
+          BOOST_LOG(warning) << "WarpU: unavailable " << limit.option << ", retrying standard encoder settings";
+          av_dict_free(&options);
+          continue;
+        }
+      }
+
       // avcodec_open2() leaves rejected or unused options in the dictionary; free them before a retry or return.
       const auto status = avcodec_open2(ctx.get(), codec, &options);
+      const bool unused_limit = limit.option && av_dict_get(options, limit.option, nullptr, 0);
       av_dict_free(&options);
+      if (limit.option) {
+        if (status || unused_limit) {
+          BOOST_LOG(warning) << "WarpU: rejected " << limit.option << ", retrying standard encoder settings";
+          continue;
+        }
+        BOOST_LOG(info) << "WarpU: " << video_format.name << " opened with " << limit.option << "=" << limit.value;
+      }
       if (status) {
         std::array<char, AV_ERROR_MAX_STRING_SIZE> err_str {0};
 
@@ -2570,6 +2587,7 @@ namespace video {
             << "Retrying with fallback configuration options for ["sv << video_format.name << "] after error: "sv
             << av_make_error_string(err_str.data(), AV_ERROR_MAX_STRING_SIZE, status);
 
+          ++retries;
           continue;
         } else {
           BOOST_LOG(error)

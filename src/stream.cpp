@@ -37,6 +37,7 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
+#include "warpu_bitrate.h"
 #include "warpu_feedback.h"
 #include "warpu_profiles.h"
 #include "warpu_sender_trace.h"
@@ -2443,7 +2444,20 @@ namespace stream {
     session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, config::stream.dscp_tagging && session->config.videoQosType != 0);
 
     BOOST_LOG(debug) << "Start capturing Video"sv;
-    video::capture(session->mail, session->config.monitor, session);
+    auto capture_mode = session->config.monitor;
+    if (warpu::allow_rate(session->video.pacing_preset, session->playback.trial, session->config.controlProtocolType, capture_mode.videoFormat, capture_mode.dynamicRange, capture_mode.chromaSamplingType, capture_mode.framerate)) {
+      const auto enabled = [](const char *name) {
+        const auto *v = std::getenv(name);
+        return v && std::string_view {v} == "1";
+      };
+      if (enabled("WARPU_ADAPT_BITRATE")) {
+        capture_mode.warpu_playback = &session->playback;
+      }
+      capture_mode.warpu_shape_nvenc = enabled("WARPU_SHAPE_NVENC");
+      capture_mode.warpu_shape_qsv = enabled("WARPU_SHAPE_QSV");
+      capture_mode.warpu_shape_amf = enabled("WARPU_SHAPE_AMF");
+    }
+    video::capture(session->mail, capture_mode, session);
   }
 
   /**

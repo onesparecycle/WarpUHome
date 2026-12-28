@@ -8,6 +8,7 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -20,6 +21,7 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/utility.h"
+#include "src/warpu_feedback.h"
 
 namespace {
 
@@ -276,7 +278,8 @@ namespace NVENC_NAMESPACE {
     if (get_encoder_cap(encode_guid, NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
       enc_config.rcParams.vbvBufferSize = client_config.bitrate * 1000 / client_config.framerate;
       if (config.vbv_percentage_increase > 0) {
-        enc_config.rcParams.vbvBufferSize += enc_config.rcParams.vbvBufferSize * config.vbv_percentage_increase / 100;
+        const std::uint64_t expanded = std::uint64_t {enc_config.rcParams.vbvBufferSize} * (100 + config.vbv_percentage_increase) / 100;
+        enc_config.rcParams.vbvBufferSize = static_cast<std::uint32_t>(std::min<std::uint64_t>(expanded, UINT32_MAX));
       }
     }
   }
@@ -527,7 +530,7 @@ namespace NVENC_NAMESPACE {
     if (enc_config.rcParams.multiPass != NV_ENC_MULTI_PASS_DISABLED) {
       extra += " two-pass";
     }
-    if (config.vbv_percentage_increase > 0 && get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
+    if (!client_config.warpu_shape_nvenc && config.vbv_percentage_increase > 0 && get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
       extra += std::format(" vbv+{}", config.vbv_percentage_increase);
     }
     if (encoder_params.rfi) {
@@ -666,6 +669,16 @@ namespace NVENC_NAMESPACE {
     enc_config.profileGUID = NV_ENC_CODEC_PROFILE_AUTOSELECT_GUID;
     configure_rate_control(enc_config, config, client_config, init_params.encodeGUID);
     configure_codec(enc_config, config, client_config, colorspace, buffer_format, init_params.encodeGUID);
+    unsigned shape_fps = 0;
+    if (client_config.warpu_shape_nvenc && client_config.videoFormat == video::format_h264 && client_config.framerate > 0) {
+      if (get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
+        shape_fps = static_cast<unsigned>(client_config.framerate);
+        warpu::shape_vbv(enc_config.rcParams, shape_fps);
+        BOOST_LOG(info) << "NvEnc: WarpU strict GOP, 1x IDR target, VBV " << enc_config.rcParams.vbvBufferSize << " bits";
+      } else {
+        BOOST_LOG(warning) << "NvEnc: custom VBV unavailable, retaining encoder defaults";
+      }
+    }
     init_params.encodeConfig = &enc_config;
     if (!initialize_encoder_resources(init_params)) {
       return false;
@@ -677,6 +690,18 @@ namespace NVENC_NAMESPACE {
     log_created_encoder(init_params, enc_config, config, client_config, buffer_format);
 
     encoder_state = {};
+    if (client_config.warpu_playback && client_config.videoFormat == video::format_h264) {
+      if (nvenc->nvEncReconfigureEncoder && get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE) > 0) {
+        encoder_state.playback = client_config.warpu_playback;
+        encoder_state.bitrate.init = init_params;
+        encoder_state.bitrate.init.encodeConfig = nullptr;
+        encoder_state.bitrate.config = enc_config;
+        encoder_state.bitrate.shape_fps = shape_fps;
+        BOOST_LOG(info) << "NvEnc: WarpU adaptive bitrate enabled at " << enc_config.rcParams.averageBitRate << " bps";
+      } else {
+        BOOST_LOG(warning) << "NvEnc: dynamic bitrate unavailable, keeping the initial rate";
+      }
+    }
     fail_guard.disable();
     return true;
   }
@@ -719,6 +744,19 @@ namespace NVENC_NAMESPACE {
 
     assert(registered_input_buffer);
     assert(output_bitstream);
+
+    if (encoder_state.playback) {
+      const auto percent = encoder_state.playback->bitrate_percent(std::chrono::steady_clock::now());
+      encoder_state.bitrate.update<NV_ENC_RECONFIGURE_PARAMS>(NV_ENC_RECONFIGURE_PARAMS_VER, percent, [&](auto &request) {
+        const auto rate = request.reInitEncodeParams.encodeConfig->rcParams.averageBitRate;
+        if (nvenc_failed(nvenc->nvEncReconfigureEncoder(encoder, &request))) {
+          BOOST_LOG(warning) << "NvEnc: WarpU rate change failed, retaining last rate until encoder recreation: " << last_nvenc_error_string;
+          return false;
+        }
+        BOOST_LOG(info) << "NvEnc: WarpU bitrate changed to " << rate << " bps (" << percent << "%)";
+        return true;
+      });
+    }
 
     if (!synchronize_input_buffer()) {
       BOOST_LOG(error) << "NvEnc: failed to synchronize input buffer";

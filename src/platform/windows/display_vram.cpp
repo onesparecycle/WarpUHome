@@ -29,6 +29,7 @@ extern "C" {
 #include "src/nvenc/nvenc_config.h"
 #include "src/nvenc/nvenc_dynamic_factory.h"
 #include "src/video.h"
+#include "src/warpu_bitrate.h"
 #include "utf_utils.h"
 
 #if !defined(SUNSHINE_SHADERS_DIR)  // for testing this needs to be defined in cmake as we don't do an install
@@ -1286,7 +1287,13 @@ namespace platf::dxgi {
         return false;
       }
 
-      if (!nvenc_d3d->create_encoder(config::video.nv, client_config, encoder_colorspace, buffer_format)) {
+      const bool opened = warpu::open_nvenc(client_config, config::video.max_bitrate, [&](const auto &effective, bool fallback) {
+        if (fallback) {
+          BOOST_LOG(warning) << "NvEnc: WarpU shaped initialization failed, retrying without shaping";
+        }
+        return nvenc_d3d->create_encoder(config::video.nv, effective, encoder_colorspace, buffer_format);
+      });
+      if (!opened) {
         return false;
       }
 

@@ -8,12 +8,22 @@
 #include <iostream>
 
 // local includes
+#include "warpu_bitrate.h"
 #include "warpu_feedback.h"
 #include "warpu_sender_trace.h"
 
 /// @brief Check isolation, expiry and hysteresis using the two production implementations.
 /// @return Zero on success.
 int main() {
+  static_assert(warpu::allow_rate(1,1,13,0,0,0,60));
+  static_assert(!warpu::allow_rate(0,1,13,0,0,0,60));
+  static_assert(!warpu::allow_rate(2,1,13,0,0,0,60));
+  static_assert(!warpu::allow_rate(1,0,13,0,0,0,60));
+  static_assert(!warpu::allow_rate(1,1,1,0,0,0,60));
+  static_assert(!warpu::allow_rate(1,1,13,1,0,0,60));
+  static_assert(!warpu::allow_rate(1,1,13,0,1,0,60));
+  static_assert(!warpu::allow_rate(1,1,13,0,0,1,60));
+  static_assert(!warpu::allow_rate(1,1,13,0,0,0,120));
   warpu::feedback_t f, observer, other;
   f.trial = observer.trial = 1162278899;
   other.trial = 7;

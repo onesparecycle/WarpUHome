@@ -35,6 +35,10 @@ namespace stream {
   struct session_t;
 }
 
+namespace warpu {
+  struct feedback_t;
+}
+
 namespace video {
   inline constexpr int format_h264 = 0;  ///< H.264 High profile wire identifier.
   inline constexpr int format_hevc = 1;  ///< HEVC Main/Main10 wire identifier.
@@ -60,6 +64,10 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
+    bool warpu_shape_qsv {};  ///< Request a startup frame-size limit in QSV.
+    bool warpu_shape_amf {};  ///< Request a startup access-unit limit in AMF.
+    bool warpu_shape_nvenc {};  ///< Request single-frame H.264 VBV and strict GOP targeting.
+    const warpu::feedback_t *warpu_playback {};  ///< Opt-in receiver state owned by the session until video capture exits.
   };
 
   /**

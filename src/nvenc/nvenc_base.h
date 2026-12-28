@@ -16,6 +16,7 @@
 #include "src/logging.h"
 #include "src/video.h"
 #include "src/video_colorspace.h"
+#include "src/warpu_bitrate.h"
 
 struct ID3D11Device;
 
@@ -347,6 +348,8 @@ namespace NVENC_NAMESPACE {
     NV_ENC_OUTPUT_PTR output_bitstream = nullptr;
 
     struct {
+      const warpu::feedback_t *playback {};  ///< Session feedback for supported, opted-in H.264 streams.
+      warpu::bitrate_t<NV_ENC_INITIALIZE_PARAMS, NV_ENC_CONFIG> bitrate {};  ///< Reset with each new encoder.
       uint64_t last_encoded_frame_index = 0;
       bool rfi_needs_confirmation = false;
       std::pair<uint64_t, uint64_t> last_rfi_range;
