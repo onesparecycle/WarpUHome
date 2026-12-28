@@ -2069,6 +2069,9 @@ namespace stream {
                     session->localAddress,
                   };
 
+                  if (frame) {
+                    trace.fallback_call(trace.elapsed(std::chrono::steady_clock::now()));
+                  }
                   if (!platf::send(send_info) && frame) {
                     ++sample.failed;
                   }

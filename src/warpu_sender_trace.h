@@ -79,7 +79,8 @@ namespace warpu {
     /// @param option Raw process setting or null when unset.
     /// @param frames Maximum frames.
     /// @param batches Maximum software batches.
-    explicit sender_trace_t(const char *option, std::size_t frames = 8192, std::size_t batches = 131072) noexcept {
+    /// @param fallback_packets Maximum individual send timestamps across all batches.
+    explicit sender_trace_t(const char *option, std::size_t frames = 8192, std::size_t batches = 131072, std::size_t fallback_packets = 1000000) noexcept {
       if (option && std::string_view {option} == "1") {
         try {
           frames_.resize(frames);
@@ -87,6 +88,13 @@ namespace warpu {
         } catch (...) {
           frames_.clear();
           batches_.clear();
+          return;
+        }
+        try {
+          fallback_us_.resize(fallback_packets);
+        } catch (...) {
+          // The original frame and batch measurements remain useful without packet timings.
+          fallback_complete_ = false;
         }
       }
     }
@@ -100,15 +108,34 @@ namespace warpu {
         }
         return nullptr;
       }
+      if (pending_packets_) {
+        // An exception interrupted a batch. Do not assign those samples to another frame.
+        fallback_complete_ = false;
+      }
       auto &row = frames_[frame_count_++];
       row.index = frame_count_;
       return &row;
+    }
+
+    /// @brief Sample the call time immediately before an individual fallback send.
+    /// @param call_us Microseconds since the trace epoch, including calls that later fail.
+    void fallback_call(std::int64_t call_us) noexcept {
+      if (!fallback_complete_ || fallback_count_ == fallback_us_.size()) {
+        fallback_complete_ = false;
+        return;
+      }
+      fallback_us_[fallback_count_++] = call_us;
+      ++pending_packets_;
     }
 
     /// @brief Record one completed software batch, retaining aggregates after truncation.
     /// @param frame Current trace row.
     /// @param batch Timing and path data for this batch.
     void record(sender_frame_t &frame, const sender_batch_t &batch) noexcept {
+      if (pending_packets_ != (batch.fallback ? batch.count : 0)) {
+        fallback_complete_ = false;
+      }
+      pending_packets_ = 0;
       if (!frame.batches++) {
         frame.first_us = batch.call_us;
       }
@@ -178,6 +205,22 @@ namespace warpu {
           out << b.frame << ',' << b.count << ',' << b.stock_due_us << ',' << b.pacing_due_us << ',' << b.call_us << ',' << b.return_us << ',' << b.skipped << ',' << b.fallback << ',' << b.failed << '\n';
         }
         out.close();
+        // The packet table is all-or-nothing. Its absence on a fallback trace
+        // leaves batch diagnostics intact but prevents timing replay.
+        if (fallback_count_ && fallback_complete_ && !pending_packets_ && !omitted_batches_ && !omitted_frames_) {
+          out.open(path / "fallback.csv");
+          out << "batch,packet,call_us\n";
+          std::size_t cursor = 0;
+          for (std::size_t i = 0; i < batch_count_; ++i) {
+            const auto &b = batches_[i];
+            if (b.fallback) {
+              for (std::size_t j = 0; j < b.count; ++j) {
+                out << i + 1 << ',' << j + 1 << ',' << fallback_us_[cursor++] << '\n';
+              }
+            }
+          }
+          out.close();
+        }
         out.open(path / "summary.tmp");
         out << "frames,batches,omitted_frames,omitted_batches\n"
             << frame_count_ << ',' << batch_count_ << ',' << omitted_frames_ << ',' << omitted_batches_ << '\n';
@@ -193,6 +236,10 @@ namespace warpu {
     std::chrono::steady_clock::time_point origin_ = std::chrono::steady_clock::now();  ///< Shared epoch for both tables.
     std::vector<sender_frame_t> frames_;  ///< Source for frames.csv.
     std::vector<sender_batch_t> batches_;  ///< Source for batches.csv.
+    std::vector<std::int64_t> fallback_us_;  ///< Preallocated software call times in batch order.
+    std::size_t fallback_count_ {};  ///< Number of timestamps written.
+    std::size_t pending_packets_ {};  ///< Individual calls awaiting their batch record.
+    bool fallback_complete_ {true};  ///< False after any missing or unassignable call.
     std::size_t frame_count_ {};  ///< Occupied frame slots.
     std::size_t batch_count_ {};  ///< Occupied batch slots.
     std::size_t omitted_frames_ {};  ///< Unrecorded frames after the limit.
