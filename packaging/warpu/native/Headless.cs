@@ -139,8 +139,8 @@ internal static class Headless {
                 !Set(Before.Name,Before.Current,true) || !Set(Before.Name,Wanted,true) || !Confirm()) return false;
             var now=Sample();
             if(now==null || !now.Matches(Before.Key,Before.Current) || !Local()) return false;
-            Owns=true;
-            return Set(Before.Name,Wanted,false) && Active();
+            Owns=Set(Before.Name,Wanted,false);
+            return Owns && Active();
         }
         public bool Undo() {
             if(!Owns) return true;
@@ -193,6 +193,22 @@ internal static class Headless {
                 catch(Exception) { exit=3; }
             }
             return exit;
+        }
+    }
+
+    // A responsive control connection alone cannot prove capture survived the switch.
+    internal sealed class VideoLease {
+        string key;
+        long count, advanced=-1;
+        public string Observe(string stream,long frames,long now) {
+            if(stream==null || stream!=key || frames<=0 || frames<count) advanced=-1;
+            else if(frames>count) advanced=now;
+            key=stream;
+            count=frames;
+            return Current(now);
+        }
+        public string Current(long now) {
+            return advanced>=0 && now>=advanced && now-advanced<12000 ? key : null;
         }
     }
 
@@ -273,7 +289,7 @@ internal static class Headless {
                         return;
                     }
                     info.Text=shown.Name+"    "+shown.Current+"\r\n"+
-                        (wanted.Width==0?"Start one supported 60 FPS stream to match its resolution.":
+                        (wanted.Width==0?"Waiting for one supported 60 FPS stream with advancing video.":
                         shown.Current.Same(wanted)?"Already matches the client target.":"Client target    "+wanted);
                     apply.Enabled=home.HostAlive && wanted.Width!=0 && !shown.Current.Same(wanted);
                 } catch(Exception) { release(); status.Text="Unable to check the display. Verify Windows display settings."; }
@@ -298,7 +314,16 @@ internal static class Headless {
             finally {
                 timer.Stop();
                 release();
-                if(child!=null) child.Dispose();
+                if(child!=null) {
+                    var closing=child;
+                    Task.Run(delegate {
+                        using(closing) {
+                            if(!closing.WaitForExit(10000) || closing.ExitCode==3)
+                                MessageBox.Show("Could not verify restoration. Check Settings → System → Display.",
+                                    "WarpU Home",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                        }
+                    });
+                }
             }
         }
     }
@@ -318,6 +343,12 @@ internal static class Headless {
             helper.StandardInput.Close();
             if(!helper.WaitForExit(10000) || helper.ExitCode!=(confirm?0:4)) throw new Exception("Display watchdog disconnect");
         }
+        var video=new VideoLease();
+        if(video.Observe("a",0,0)!=null || video.Observe("a",1,4000)!="a" ||
+            video.Observe("a",1,12000)!="a" || video.Current(16000)!=null ||
+            video.Observe("a",2,17000)!="a" || video.Observe("b",30,18000)!=null ||
+            video.Observe("b",31,19000)!="b" || video.Observe("b",1,20000)!=null ||
+            video.Observe(null,0,21000)!=null) throw new Exception("Stalled capture lease");
         var path=new Path { Technology=17,Rotation=1,Available=1,Flags=1 };
         if(!Eligible(1,path) || Eligible(2,path) || Eligible(0,path)) throw new Exception("Display count policy");
         path.Technology=16;
@@ -347,6 +378,13 @@ internal static class Headless {
         lease.Local=()=>true;
         current=null;
         if(lease.Apply() || writes!=0) throw new Exception("Removed before apply");
+        current=before;
+        var normal=lease.Set;
+        lease.Set=(name,mode,test)=>test;
+        if(lease.Apply() || lease.Owns) throw new Exception("Failed mode write");
+        current=new ScreenState { Key="A",Current=lease.Wanted };
+        lease.Set=normal;
+        if(!lease.Undo() || writes!=0) throw new Exception("Foreign mode ownership");
         current=before;
         ignore=true;
         if(lease.Apply() || !lease.Undo() || writes!=1) throw new Exception("Ignored write");

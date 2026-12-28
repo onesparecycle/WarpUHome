@@ -53,7 +53,8 @@ internal sealed class Home : Form {
     readonly Label[] rows = new Label[6];
     readonly Button[] fixes = new Button[6];
     Process host;
-    internal string DisplayStream { get; private set; }
+    readonly Headless.VideoLease displayVideo=new Headless.VideoLease();
+    internal string DisplayStream { get { return displayVideo.Current(DisplayClock); } }
     internal bool ManualDisplayAllowed { get; private set; }
     internal long DisplayClock { get { return startupClock.ElapsedMilliseconds; } }
     long displayStatusAt=-1;
@@ -62,7 +63,7 @@ internal sealed class Home : Form {
     }
     internal bool HostAlive { get { return StatusAfter(-1) && host!=null && !host.HasExited; } }
     void ClearDisplay() {
-        displayStatusAt=-1; DisplayStream=null; ManualDisplayAllowed=false;
+        displayStatusAt=-1; displayVideo.Observe(null,0,DisplayClock); ManualDisplayAllowed=false;
     }
     string[] ids = new string[0];
     bool busy, stopping, started, repairing;
@@ -475,7 +476,8 @@ internal sealed class Home : Form {
         object allowed,requested;
         displayStatusAt=state.TryGetValue("_local_request_ms",out requested) && requested is long ? (long)requested : -1;
         ManualDisplayAllowed=state.TryGetValue("display_manual_allowed",out allowed) && Object.Equals(allowed,true);
-        DisplayStream=ManualDisplayAllowed && streams.Length==1 ? streams[0]["id"]+"/"+streams[0]["width"]+"/"+streams[0]["height"]+"/"+streams[0]["fps"] : null;
+        var candidate=ManualDisplayAllowed && streams.Length==1 ? streams[0]["id"]+"/"+streams[0]["width"]+"/"+streams[0]["height"]+"/"+streams[0]["fps"] : null;
+        displayVideo.Observe(candidate,candidate==null?0:Convert.ToInt64(streams[0]["frames"]),DisplayClock);
         var active=streams.OrderByDescending(x=>Convert.ToInt64(x["frames"])).FirstOrDefault();
         if(active!=null) {
             if(!streamVisible && started && page==Page.Doctor && !repairing && ok!=null) ShowPair();
@@ -1202,6 +1204,9 @@ internal sealed class Home : Form {
                 if(form.DisplayStream!=null) return 76;
             }
             info["display_manual_allowed"]=true;
+            form.ShowActivity(info);
+            if(form.DisplayStream!=null) return 80;
+            ((Map)((object[])info["streams"])[0])["frames"]=15;
             form.ShowActivity(info);
             if(form.DisplayStream!="1/1280/720/60") return 77;
             var stream=((object[])info["streams"])[0];
