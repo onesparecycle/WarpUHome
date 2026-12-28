@@ -78,15 +78,32 @@ def download(artifacts, name, target, source):
         return archive.namelist()
 
 
-def check_lab(files):
-    """Require the operator dashboard and the full stock decoder pack."""
+def check_lab(files, table, *, network):
+    """Match the shipped decoder catalog and require replay sources for Network Lab releases."""
     check({"LICENSE", "client-fixture/LICENSE", "WarpU Lab.exe", "lab-source.txt",
            "tools/warpu_lab/dashboard.py", "tools/warpu_lab/decoder_lab.py",
            "tools/warpu_lab/sender_report.py", "tools/warpu_lab/advisor.py",
            "tools/warpu_lab/paired_frames.py", "tools/warpu_lab/paired-frames.md",
            "client-fixture/src/wiiu/decoder_cases.inc"} <= set(files), "Incomplete lab")
-    check(len({f for f in files if f.startswith("client-fixture/samples/decoder/")
-               and f.endswith(".wdb")}) == 13, "Missing decoder clips")
+    names = []
+    for line in table.splitlines():
+        if line and not line.startswith("//"):
+            match = re.fullmatch(r'\{"(\d{3,4}p(?:30|60)-c[01]s[124]r[13])",(?:\d+,){4}0x[a-f0-9]{8}u\},', line)
+            check(match, "Unknown decoder table entry")
+            names.append("client-fixture/samples/decoder/" + match[1] + ".wdb")
+    expected = (19,) if network else (13, 19)
+    check(len(set(names)) == len(names) and len(names) in expected, "Unexpected decoder catalog")
+    clips = [f for f in files if f.startswith("client-fixture/samples/decoder/") and f.endswith(".wdb")]
+    check(sorted(clips) == sorted(names), "Decoder clips do not match the catalog")
+    if network:
+        check({"tools/warpu_lab/network_lab.py", "client-fixture/tools/decoder_report.py",
+               "client-fixture/tools/network_lab/report.py", "client-fixture/tools/network_lab/rtplab.exe",
+               "client-fixture/tools/network_lab/windows.ps1", "client-fixture/tools/network_lab/build.sh",
+               "client-fixture/tools/network_lab/replay.c", "client-fixture/tests/network/test_replay.py",
+               "client-fixture/third_party/moonlight-common-c/src/RtpVideoQueue.c",
+               "client-fixture/third_party/moonlight-common-c/reedsolomon/rs.c",
+               "client-fixture/third_party/moonlight-common-c/enet/include/enet/enet.h"} <= set(files),
+              "Incomplete Network Lab")
 
 
 def main():
@@ -100,8 +117,13 @@ def main():
     subprocess.run(["bash", "tools/warpu_release/sources.sh"], env=dict(os.environ, SOURCE=source), check=True)
     lab = wait_for_run(spec["lab"], source, "lab", {"compare", "session-zero", "decoder-client"})
     files = download(lab, "WarpU-Auto-Lab", OUT / "WarpU-Auto-Lab.zip", source)
-    check_lab(files)
+    # Select the contract from the tested host revision, never from potentially missing ZIP members.
+    network = bool(subprocess.check_output(["git", "ls-tree", "--name-only", source, "--",
+                                            "tools/warpu_lab/network_lab.py"]))
     with zipfile.ZipFile(OUT / "WarpU-Auto-Lab.zip") as archive:
+        table = archive.getinfo("client-fixture/src/wiiu/decoder_cases.inc")
+        check(table.file_size <= 4096, "Oversized decoder catalog")
+        check_lab(files, archive.read(table).decode("ascii"), network=network)
         check(archive.read("lab-source.txt").decode("ascii").strip() == source, "Dashboard revision")
     windows = wait_for_run(spec["windows"], source, "windows", {
         "doctor", "checks", "windows / WarpUHome-x64", "windows / Upstream-x64", "preview / preview", "setup", "upgrade"})

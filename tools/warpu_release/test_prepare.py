@@ -33,8 +33,27 @@ class Policy(unittest.TestCase):
                  "tools/warpu_lab/sender_report.py", "tools/warpu_lab/advisor.py",
                  "tools/warpu_lab/paired_frames.py", "tools/warpu_lab/paired-frames.md",
                  "client-fixture/src/wiiu/decoder_cases.inc"]
-        files.extend(f"client-fixture/samples/decoder/{n}.wdb" for n in range(13))
-        check_lab(files)
-        for missing in files:
+        replay = ["tools/warpu_lab/network_lab.py", "client-fixture/tools/decoder_report.py",
+                  "client-fixture/tools/network_lab/report.py", "client-fixture/tools/network_lab/rtplab.exe",
+                  "client-fixture/tools/network_lab/windows.ps1", "client-fixture/tools/network_lab/build.sh",
+                  "client-fixture/tools/network_lab/replay.c", "client-fixture/tests/network/test_replay.py",
+                  "client-fixture/third_party/moonlight-common-c/src/RtpVideoQueue.c",
+                  "client-fixture/third_party/moonlight-common-c/reedsolomon/rs.c",
+                  "client-fixture/third_party/moonlight-common-c/enet/include/enet/enet.h"]
+        names = [f"{480+i}p60-c1s1r1" for i in range(19)]
+        entries = ['{"' + name + '",854,480,60,123,0xdeadbeefu},' for name in names]
+        clips = [f"client-fixture/samples/decoder/{name}.wdb" for name in names]
+        table = "// Generated fixture\r\n" + "\r\n".join(entries)
+        old = "\n".join(entries[:13])
+        check_lab(files + clips[:13], old, network=False)
+        check_lab(files + clips, table, network=False)
+        modern = files + clips + replay
+        check_lab(modern, table, network=True)
+        for missing in modern:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                check_lab([name for name in modern if name != missing], table, network=True)
+        for bad, catalog in [(modern, table + "\ninvalid"), (modern, table.replace(names[0], names[1])),
+                             (modern, table.replace(names[0], "360p60-c1s1r1")),
+                             (modern + [clips[0]], table), (files + clips[:13] + replay, old)]:
             with self.assertRaises(ValueError):
-                check_lab([name for name in files if name != missing])
+                check_lab(bad, catalog, network=True)
