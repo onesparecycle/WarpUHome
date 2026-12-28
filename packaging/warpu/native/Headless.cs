@@ -318,7 +318,7 @@ internal static class Headless {
                     var closing=child;
                     Task.Run(delegate {
                         using(closing) {
-                            if(!closing.WaitForExit(10000) || closing.ExitCode==3)
+                            if(!closing.WaitForExit(10000) || (closing.ExitCode!=0 && closing.ExitCode!=2))
                                 MessageBox.Show("Could not verify restoration. Check Settings → System → Display.",
                                     "WarpU Home",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                         }

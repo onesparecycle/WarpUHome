@@ -121,6 +121,23 @@ class SenderTests(unittest.TestCase):
         data = [lab.TRANSPORT, *(f"{i},1,{trial},{row}" for i, row in enumerate(samples, 1))]
         (self.root / "transport.csv").write_text("\n".join(data) + "\n")
 
+    def test_driver_acknowledgement(self):
+        sample = "7,100,3,2,1,1,1000,10,90,20"
+        self.transport(sample, sample)
+        self.assertIsNone(lab.analyze(self.root)["receiver_transport"]["rate_frozen_frames"])
+        for last in ("6000000,1", "0,1", "2147483001,0", "1,2"):
+            self.transport(sample + ",6000000,0", sample + "," + last)
+            path = self.root / "transport.csv"
+            path.write_text(path.read_text().replace(lab.TRANSPORT, lab.ENCODER))
+            if last == "6000000,1":
+                net = lab.analyze(self.root)["receiver_transport"]
+                self.assertEqual(net["accepted_target_bps_range"], [6000000, 6000000])
+                self.assertEqual(net["rate_frozen_frames"], 1)
+                self.assertEqual(net["accepted_target_frames"], 2)
+            else:
+                with self.assertRaisesRegex(ValueError, "encoder acknowledgement"):
+                    lab.analyze(self.root)
+
     def test_transport_windows(self):
         self.transport("7,100,3,2,1,1,1000,10,90,20", "9,300,4,1,2,0,3000,30,80,15")
         report = lab.analyze(self.root, link=self.link)

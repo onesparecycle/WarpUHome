@@ -587,6 +587,8 @@ namespace video {
    */
   struct packet_raw_t {
     virtual ~packet_raw_t() = default;
+    unsigned accepted_bps {};  ///< NVENC adaptive target for this frame, zero when unavailable.
+    bool rate_frozen {};  ///< A reconfiguration was rejected during this encoder lifetime.
 
     /**
      * @brief Report whether this packet starts an IDR frame.

@@ -15,6 +15,14 @@
 /// @brief Check isolation, expiry and hysteresis using the two production implementations.
 /// @return Zero on success.
 int main() {
+  for (const auto *invalid : {"", "-1", "1.5", "2147484", "999999999999999999999", "6Mbps"}) {
+    assert(warpu::parse_kbps(invalid) == -1);
+  }
+  assert(warpu::parse_kbps("0") == 0 && warpu::parse_kbps("2147483") == 2147483);
+  static_assert(warpu::effective_kbps(2147483, 0) == 2147483);
+  static_assert(warpu::effective_kbps(2147484, 0) == 0);
+  static_assert(warpu::effective_kbps(2147483648LL, 6000) == 6000);
+  static_assert(!warpu::effective_kbps(0, 0) && !warpu::effective_kbps(-1, 6000));
   static_assert(warpu::allow_rate(1,1,13,0,0,0,60));
   static_assert(!warpu::allow_rate(0,1,13,0,0,0,60));
   static_assert(!warpu::allow_rate(2,1,13,0,0,0,60));
@@ -115,6 +123,8 @@ int main() {
     assert(f.network(now+std::chrono::seconds(3))[2]==0);
   }
   assert(calls==12 && driver.applied==100);
+  driver.update<request_t>(7, 80, [](auto &) { return false; });
+  assert(driver.failed && driver.accepted_bps() == 6000000);
   assert(std::cin.peek() == std::char_traits<char>::eof());
   warpu::sender_trace_t trace {"1", 64, 64};
   for (unsigned i = 1; i <= 64; i++) {
@@ -125,6 +135,8 @@ int main() {
     row->stream = 1;
     row->transport=sample.counters;
     row->recommended_rate=sample.percent;
+    row->accepted_bps = driver.accepted_bps();
+    row->rate_frozen = driver.failed;
     row->fec_percent=sample.fec;
     row->idr = i == 1;
     row->blocks = 1;

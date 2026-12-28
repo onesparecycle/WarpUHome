@@ -40,6 +40,8 @@ namespace warpu {
     std::uint32_t trial_id {};  ///< Optional one-use launch label.
     std::array<std::uint32_t, 10> transport {};  ///< Most recent network report when this frame was planned.
     unsigned recommended_rate {100};  ///< Requested percentage, independent of driver acceptance.
+    unsigned accepted_bps {};  ///< NVENC adaptive target for this frame, zero when unavailable.
+    bool rate_frozen {};  ///< A reconfiguration was rejected during this encoder lifetime.
     int fec_percent {};  ///< Planned parity percentage before rounding.
     bool complete {};  ///< Reached the end of sender processing without an exception.
 
@@ -158,7 +160,7 @@ namespace warpu {
         }
         out.close();
         out.open(path / "transport.csv");
-        out << "frame,stream,trial_id,window,expected,repaired,residual,gaps,idr_requests,jitter_us,intervals,rate_percent,fec_percent\n";
+        out << "frame,stream,trial_id,window,expected,repaired,residual,gaps,idr_requests,jitter_us,intervals,rate_percent,fec_percent,accepted_bps,rate_frozen\n";
         for (std::size_t i = 0; i < frame_count_; ++i) {
           const auto &f = frames_[i];
           if (!f.trial_id) {
@@ -168,7 +170,7 @@ namespace warpu {
           for (std::size_t j = 2; j < f.transport.size(); ++j) {
             out << ',' << f.transport[j];
           }
-          out << ',' << f.recommended_rate << ',' << f.fec_percent << '\n';
+          out << ',' << f.recommended_rate << ',' << f.fec_percent << ',' << f.accepted_bps << ',' << f.rate_frozen << '\n';
         }
         out.close();
         out.open(path / "batches.csv");

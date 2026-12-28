@@ -674,7 +674,6 @@ namespace NVENC_NAMESPACE {
       if (get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
         shape_fps = static_cast<unsigned>(client_config.framerate);
         warpu::shape_vbv(enc_config.rcParams, shape_fps);
-        BOOST_LOG(info) << "NvEnc: WarpU strict GOP, 1x IDR target, VBV " << enc_config.rcParams.vbvBufferSize << " bits";
       } else {
         BOOST_LOG(warning) << "NvEnc: custom VBV unavailable, retaining encoder defaults";
       }
@@ -684,6 +683,9 @@ namespace NVENC_NAMESPACE {
       return false;
     }
 
+    if (shape_fps) {
+      BOOST_LOG(info) << "NvEnc: WarpU strict GOP, 1x IDR target, VBV " << enc_config.rcParams.vbvBufferSize << " bits at " << enc_config.rcParams.averageBitRate << " bps";
+    }
     auto frame_size_format = stat_trackers::two_digits_after_decimal();
     BOOST_LOG(debug) << "NvEnc: requested encoded frame size "
                      << frame_size_format % (client_config.bitrate / 8. / client_config.framerate) << " kB";
@@ -813,6 +815,11 @@ namespace NVENC_NAMESPACE {
       lock_bitstream.pictureType == NV_ENC_PIC_TYPE_IDR,
       encoder_state.rfi_needs_confirmation,
     };
+
+    if (encoder_state.playback && encoded_frame.frame_index == frame_index) {
+      encoded_frame.accepted_bps = encoder_state.bitrate.accepted_bps();
+      encoded_frame.rate_frozen = encoder_state.bitrate.failed;
+    }
 
     if (encoder_state.rfi_needs_confirmation) {
       // Invalidation request has been fulfilled, and video network packet will be marked as such

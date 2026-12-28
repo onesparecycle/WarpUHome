@@ -2178,6 +2178,8 @@ namespace video {
     }
 
     auto packet = std::make_unique<packet_raw_generic>(std::move(encoded_frame.data), encoded_frame.frame_index, encoded_frame.idr);
+    packet->accepted_bps = encoded_frame.accepted_bps;
+    packet->rate_frozen = encoded_frame.rate_frozen;
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
@@ -2466,6 +2468,11 @@ namespace video {
       ctx->thread_type = FF_THREAD_SLICE;
       ctx->thread_count = ctx->slices;
 
+      const auto bitrate = warpu::effective_kbps(config.bitrate, config::video.max_bitrate) * 1000;
+      if (!bitrate) {
+        BOOST_LOG(error) << "Invalid video bitrate";
+        return nullptr;
+      }
       AVDictionary *options {nullptr};
       auto handle_option = [&options, &config](const encoder_t::option_t &option) {
         std::visit(
@@ -2518,7 +2525,6 @@ namespace video {
         }
       }
 
-      auto bitrate = ((config::video.max_bitrate > 0) ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate) * 1000;
       BOOST_LOG(info) << "Streaming bitrate is " << bitrate;
       ctx->rc_max_rate = bitrate;
       ctx->bit_rate = bitrate;

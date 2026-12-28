@@ -85,6 +85,7 @@ TEST(WarpUBitrate, RejectAndIsolate) {
   EXPECT_EQ(calls, 2u);
   EXPECT_TRUE(state.failed);
   EXPECT_EQ(state.applied, 75u);
+  EXPECT_EQ(state.accepted_bps(), 6000000u);
   EXPECT_EQ(other.applied, 100u);
   EXPECT_FALSE(other.failed);
 }

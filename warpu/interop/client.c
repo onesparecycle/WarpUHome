@@ -49,7 +49,7 @@ int main(void) {
     DECODE_UNIT du = {.frameNumber = i, .fullLength = 8100 + i, .frameType = i == 1 ? FRAME_TYPE_IDR : 0, .enqueueTimeMs = 4000, .receiveTimeMs = 3998, .frameHostProcessingLatency = 31};
     uint64_t now = metrics_us();
     metrics_decode(&du, 4001, now - 1800, i == 1 ? 4 : 0);
-    if (i > 1) {
+    if (i > 1 && i != 31) {
       if (i == 33) metrics_drop(1);
       metrics_present(i == 33 ? 31 : i - 1, now - 700, now - 500, i * 100, i == 33);
     }

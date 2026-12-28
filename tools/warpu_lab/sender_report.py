@@ -20,6 +20,7 @@ BATCHES = ("frame,count,stock_due_us,pacing_due_us,call_us,return_us,skipped,"
            "fallback,failed_individual")
 TRANSPORT = ("frame,stream,trial_id,window,expected,repaired,residual,gaps,"
              "idr_requests,jitter_us,intervals,rate_percent,fec_percent")
+ENCODER = TRANSPORT + ",accepted_bps,rate_frozen"
 PERIOD = 100_000
 
 
@@ -35,7 +36,8 @@ def rows(path, header, limit):
     with path.open(encoding="ascii", newline="") as stream:
         table = csv.DictReader(stream)
         check(table.fieldnames == header.split(",") or
-              (header == FRAMES and table.fieldnames == JOIN_FRAMES.split(",")),
+              (header == FRAMES and table.fieldnames == JOIN_FRAMES.split(",")) or
+              (header == TRANSPORT and table.fieldnames == ENCODER.split(",")),
               "Unexpected header in " + path.name)
         for n, row in enumerate(table, 1):
             check(n <= limit and None not in row and None not in row.values(), "Invalid row")
@@ -228,7 +230,8 @@ def transport_report(path, groups, first_frame):
     expired = False
     windows = []
     stale = carried = 0
-    rates, fec = [], []
+    rates, fec, accepted = [], [], []
+    frozen = 0
     counters = ("expected", "repaired", "residual", "gaps", "idr_requests", "jitter_us", "intervals")
     for frame, _ in groups:
         if not frame.get("trial_id"):
@@ -245,6 +248,13 @@ def transport_report(path, groups, first_frame):
               60 <= rate <= 100 and rate % 5 == 0 and row["fec_percent"] <= 100,
               "Invalid transport counters or plan")
         selected = row["frame"] >= first_frame
+        target = row.get("accepted_bps", 0)
+        failed = row.get("rate_frozen", 0)
+        check(target <= 2147483000 and failed in (0, 1) and (not failed or target),
+              "Invalid encoder acknowledgement")
+        if selected and target:
+            accepted.append(target)
+            frozen += failed
         if selected:
             fec.append(row["fec_percent"])
         if not window:
@@ -298,6 +308,9 @@ def transport_report(path, groups, first_frame):
                            if intervals else None),
         "recommended_rate_percent_range": bounds(rates),
         "planned_fec_percent_range": bounds(fec),
+        "accepted_target_bps_range": bounds(accepted),
+        "accepted_target_frames": len(accepted),
+        "rate_frozen_frames": frozen if accepted else None,
         "limits": ("Sampled Wii U block outcomes only. Missing windows and gaps are not packet counts. "
                    "Recommended rates and planned FEC do not establish applied encoder or wire rates."),
     }

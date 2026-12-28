@@ -5,11 +5,38 @@
 #pragma once
 
 // standard includes
+#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <string_view>
 
 namespace warpu {
+  /**
+   * @brief Bound the rate before converting kilobits into a signed bit budget.
+   * @param requested Video rate in kilobits per second.
+   * @param ceiling Optional host ceiling in the same units.
+   * @return Safe rate in kilobits per second, or zero when invalid.
+   */
+  constexpr int effective_kbps(std::int64_t requested, int ceiling) {
+    const auto rate = ceiling > 0 && requested > ceiling ? ceiling : requested;
+    return rate > 0 && rate <= std::numeric_limits<int>::max() / 1000 ? static_cast<int>(rate) : 0;
+  }
+
+  /**
+   * @brief Parse a decimal rate without narrowing a client-supplied integer.
+   * @param field RTSP bitrate attribute.
+   * @return Kilobits per second including zero, or -1 on invalid input.
+   */
+  inline int parse_kbps(std::string_view field) {
+    if (field.empty() || field.front() == '-') {
+      return -1;
+    }
+    unsigned rate {};
+    const auto end = field.data() + field.size();
+    const auto result = std::from_chars(field.data(), end, rate);
+    return result.ec == std::errc {} && result.ptr == end && rate <= 2147483u ? static_cast<int>(rate) : -1;
+  }
+
   /**
    * @brief Gate all experimental encoder controls on the negotiated stream.
    * @param preset Resolved LAN profile, zero outside the LAN.
@@ -38,10 +65,8 @@ namespace warpu {
   template<class Config, class Open>
   bool open_nvenc(Config config, int ceiling, Open open) {
     if (config.warpu_shape_nvenc || config.warpu_playback) {
-      if (ceiling > 0 && config.bitrate > ceiling) {
-        config.bitrate = ceiling;
-      }
-      if (config.bitrate <= 0 || config.bitrate > std::numeric_limits<int>::max() / 1000 || config.framerate <= 0) {
+      config.bitrate = effective_kbps(config.bitrate, ceiling);
+      if (!config.bitrate || config.framerate <= 0) {
         return false;
       }
     }
@@ -119,6 +144,11 @@ namespace warpu {
     unsigned shape_fps {};  ///< Positive only when single-frame VBV was explicitly requested and supported.
     unsigned applied {100};  ///< Last driver-confirmed percent of the negotiated rate.
     bool failed {};  ///< Latch driver errors until encoder recreation.
+
+    /// @brief Return the last acknowledged CBR target in bits per second.
+    std::uint32_t accepted_bps() const {
+      return static_cast<std::uint32_t>(std::uint64_t {config.rcParams.averageBitRate} * applied / 100);
+    }
 
     /**
      * @brief Request one synchronous bitrate change without resetting the encoder.

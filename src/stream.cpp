@@ -1791,6 +1791,8 @@ namespace stream {
         fecPercentage = d.fec;
         if (frame) {
           frame->transport = d.counters;
+          frame->accepted_bps = packet->accepted_bps;
+          frame->rate_frozen = packet->rate_frozen;
           frame->recommended_rate = d.percent;
         }
       }
