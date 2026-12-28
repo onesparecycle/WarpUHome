@@ -37,3 +37,24 @@ assert len(rows)==64 and all((r["window"], r["repaired"], r["rate_percent"], r["
 print("Matched 69 network windows and 12 mock NVENC changes, including FEC restoration")
 print("Matched 16 playback windows, 64 sends, 63 submissions, 62 render returns")
 PY
+# A real C++ trace, portable schedule and actual C RTP queue. Synthetic content only.
+python3 "$home/tools/warpu_lab/network_lab.py" sender --out planned
+python3 "$client/tools/network_lab/report.py" --home planned --out replay
+python3 - <<'PY'
+import json
+from pathlib import Path
+import csv
+with Path("planned/schedule.csv").open(newline="") as stream:
+    offsets = [int(r["offset_us"]) for r in csv.DictReader(stream) if r["frame"] == "2"]
+assert offsets == [2] * 4 + [3] * 4
+report = json.loads(Path("replay/report.json").read_text())
+schedule = json.loads(Path("planned/schedule.json").read_text())
+assert schedule == {"schema":"warpu.schedule.v1", **report["source"]}
+assert (schedule["frames"], schedule["packets"], schedule["data_packets"]) == (64, 512, 384)
+assert report["simulated"] and len(report["runs"]) == 30
+clear = report["summary"][0]
+assert clear["on_time"] == 3*64 and clear["verified_bytes"] == 3*384*1376
+assert clear["worst_p95_us"] == 2 + 800 + 6*113
+assert any(r["lost"] for r in report["summary"])
+print("Home → schedule → native queue → 30 verified replays")
+PY

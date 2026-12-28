@@ -84,7 +84,7 @@ int main() {
   }
   assert(calls==12 && driver.applied==100);
   assert(std::cin.peek() == std::char_traits<char>::eof());
-  warpu::sender_trace_t trace {"1", 64, 64};
+  warpu::sender_trace_t trace {"1", 64, 64, 8};
   for (unsigned i = 1; i <= 64; i++) {
     auto *row = trace.begin();
     assert(row);
@@ -98,10 +98,15 @@ int main() {
     row->blocks = 1;
     row->encoded_bytes = 8100 + i;
     row->data_packets = 6;
-    row->packets = 7;
-    row->udp_bytes = 7 * 1392;
+    row->packets = 8;
+    row->udp_bytes = 8 * (1392 + 16);
     row->start_us = i * 16667;
-    trace.record(*row, {i, 7, -1, -1, row->start_us + 2, row->start_us + 5, false, false, 0});
+    if (i == 2) {
+      for (unsigned packet = 0; packet < 8; ++packet) {
+        trace.fallback_call(row->start_us + 2 + packet / 4);
+      }
+    }
+    trace.record(*row, {i, 8, -1, -1, row->start_us + 2, row->start_us + 5, false, i == 2, 0});
     row->complete = true;
   }
   assert(trace.save("sender"));

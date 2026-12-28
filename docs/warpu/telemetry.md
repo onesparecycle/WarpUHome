@@ -84,3 +84,7 @@ inspection on stock or multi-block frames can perturb timing. Shutdown includes
 CSV export. Compare traced A/B runs on the same host build with pacing off and
 on, then repeat untraced to check observer effects. Unmodified upstream has no
 sender trace. Use separate optical or client measurements for that comparison.
+
+## Offline receiver replay
+
+The [Network Lab procedure](../../tools/warpu_lab/network-lab.md) reuses the measured batch schedule. When the system sends packets individually after a failed batch, keep fallback.csv next to batches.csv. With tracing enabled the sender reserves space for up to one million fallback timestamps. Each record contains the ordinal of its batch, the packet number inside that batch (both one-based) and the call entry time in the sender clock. If those timings are incomplete, use the normal sender report instead of receiver replay. No video or destination address is recorded in this table.

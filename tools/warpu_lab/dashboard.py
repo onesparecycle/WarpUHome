@@ -363,9 +363,27 @@ class Dashboard:
 
         self.button("Measure sender trace", lambda: analyze(False))
         self.button("Match frames with Wii U", self.paired)
+        self.button("Network Lab · Replay 60 fps / 1392", self.network_replay)
         self.line("Optional offline simulation    /    20 Mbps, 32 packets, 1% random loss and periodic bursts. The model never touches your network.")
         self.button("Measure and simulate", lambda: analyze(True))
         self.button("Back", lambda: None if self.busy else self.setup())
+
+    def network_replay(self):
+        """Use the bundled receiver with the wired client defaults, never live sockets."""
+        if self.busy:
+            return
+        folder = filedialog.askdirectory(title="Completed Home trace · 60 fps / 1392 · offline only")
+        if not folder:
+            return
+        dest = Path(folder) / ("network-" + uuid.uuid4().hex[:8])
+        args = [str(PYTHON), "-B", str(HERE / "network_lab.py"), folder, "--out", str(dest), "--replay"]
+
+        def done(_):
+            report = dest / "replay" / "index.html"
+            self.status.configure(text=f"Simulated delivery · 10 profiles × 3 seeds. Saved {report}")
+            webbrowser.open(report.resolve().as_uri())
+
+        self.job("Replaying sender batches through the Wii U packet queue…", lambda: run_tool(args), done)
 
     def paired(self):
         """Use only the selected trace and the same session's three Wii U tables."""

@@ -60,6 +60,23 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(command[-4:], ["measure", "1", "--movie", filename])
         self.assertEqual(ui.command(self.root, "host", 2)[-2:], ["host", "2"])
 
+    def test_network_replay(self):
+        window = Mock(busy=True)
+        with patch.object(ui.filedialog, "askdirectory", side_effect=["", str(self.base)]) as pick, \
+                patch.object(ui, "run_tool") as run, patch.object(ui.webbrowser, "open") as opened:
+            ui.Dashboard.network_replay(window)
+            pick.assert_not_called()
+            window.busy = False
+            ui.Dashboard.network_replay(window)
+            window.job.assert_not_called()
+            window.job.side_effect = lambda label, work, done: done(work())
+            ui.Dashboard.network_replay(window)
+            args = run.call_args.args[0]
+            self.assertEqual(Path(args[2]).name, "network_lab.py")
+            self.assertEqual(args[3:5], [str(self.base), "--out"])
+            self.assertEqual(args[-1], "--replay")
+            opened.assert_called_once_with((Path(args[5]) / "replay/index.html").resolve().as_uri())
+
     def test_matching_flow(self):
         # Exercise the actual command, folder chooser and successful completion callback.
         window = Mock(busy=False)
