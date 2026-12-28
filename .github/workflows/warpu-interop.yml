@@ -36,3 +36,5 @@ jobs:
           persist-credentials: false
       - name: Match C client counters and frame logs with C++ sender and Lab
         run: bash warpu/interop/run.sh console
+      - name: Replay packet permutations through the pinned Wii U RTP queue and Reed-Solomon repair
+        run: bash warpu/interop/rtp/run.sh console

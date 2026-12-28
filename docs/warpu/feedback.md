@@ -7,7 +7,7 @@ Use the [paired console build](https://github.com/onesparecycle/moonlight-wiiu/t
 1. Pair the PC and refresh server information. On Wii U choose **Plus → X (Feature Lab) → Display color → Home feedback**. Enable compact overlay or logging. Use **Per frame** logging for paired analysis. Apply before launch or resume. No extra port or firewall rule is needed.
 2. Start a game. The Windows status panel keeps the target FPS and shows the latest Wii U render rate when available. Choose **Stream details** for decode p95, mean assembly, decoder input queue, draw duration, peak audio queue, display drops and decoder errors. These are client-reported software measurements. A render return does not certify HDMI or GamePad scanout.
 3. Stop the session and turn the option off to return to standard behavior. Confirm the next launch has no client measurements. Test ordinary iPhone and MacBook Moonlight in parallel and confirm their status never inherits a Wii U result.
-4. To record matching frames, enable [sender tracing](telemetry.md) before starting Home and follow [paired import](../../tools/warpu_lab/paired-frames.md). Use one client per trace. Retain the six original CSV files privately. Logs contain timing and activity information. The temporary ID allows correlation across both machines.
+4. To record matching frames, enable [sender tracing](telemetry.md) before starting Home and follow [paired import](../../tools/warpu_lab/paired-frames.md). Use one client per trace. Retain the original CSV files privately, including transport.csv when present. Logs contain timing and activity information. The temporary ID allows correlation across both machines.
 
 ## Experiment with timing
 

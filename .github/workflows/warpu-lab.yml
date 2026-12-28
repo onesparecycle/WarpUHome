@@ -106,8 +106,20 @@ jobs:
             client-fixture/tools/decoder_fixtures.py
             client-fixture/tools/decoder_report.py
             client-fixture/samples/decoder/*.wdb
+            client-fixture/src/wiiu/metrics.c
             client-fixture/src/wiiu/decoder_cases.inc
             tools/warpu_lab/*.md
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: WarpU-Auto-Lab
+          path: delivered-lab
+      - name: Verify the uploaded Lab in isolation
+        working-directory: delivered-lab
+        shell: pwsh
+        run: |
+          if ((Get-Content lab-source.txt -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Incorrect Lab source' }
+          $env:WARPU_TOOLS = (Resolve-Path client-fixture/tools).Path
+          python -m unittest discover -s tools/warpu_lab -v
       - name: Render lab screens
         run: python tools/warpu_lab/preview.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
