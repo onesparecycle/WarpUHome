@@ -1,7 +1,7 @@
 [Setup]
 AppId=WarpUHomeNative
 AppName=WarpU Home
-AppVersion=2026.1228.9
+AppVersion=2026.1228.10
 DefaultDirName={autopf}\WarpU Home
 UsePreviousAppDir=no
 DisableDirPage=yes

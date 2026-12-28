@@ -15,6 +15,7 @@ from sender_report import check, load, percentiles
 EVENTS = "elapsed_us,event,value"
 FRAMES = ("elapsed_us,kind,frame,bytes,idr,host_tenth_ms,assembly_ms,queue_ms,pending,"
           "decode_us,status,gx2_wait_us,draw_us")
+DELIVERY = FRAMES + ",held_us,stale_drops"
 SUMMARY = ("elapsed_us,window_us,submitted,decoded,presented,video_bytes,peak_frame_bytes,idr,"
            "assembly_avg_ms,queue_avg_ms,pending_peak,decode_avg_us,decode_p95_us,"
            "gx2_wait_avg_us,gx2_wait_p95_us,draw_avg_us,draw_p95_us,dropped,oversized,"
@@ -35,7 +36,8 @@ def table(path, schema, limit):
     """Bound each table before interpreting it and require its precise schema."""
     with path.open("r", encoding="ascii", newline="") as stream:
         rows = csv.DictReader(stream, strict=True)
-        check(rows.fieldnames == schema.split(","), "Unexpected columns in " + path.name)
+        check(rows.fieldnames == schema.split(",") or
+              (schema == FRAMES and rows.fieldnames == DELIVERY.split(",")), "Unexpected columns in " + path.name)
         for i, row in enumerate(rows, 1):
             check(i <= limit and None not in row and None not in row.values(), "Incomplete or excessive CSV rows")
             yield row
@@ -85,6 +87,8 @@ def read_client(path, sent, totals, stop):
     decode_keys = FRAMES.split(",")[3:11]
     render_keys = ("gx2_wait_us", "draw_us")
     for row in table(path, FRAMES, 16384):
+        if "held_us" in row:
+            render_keys = ("gx2_wait_us", "draw_us", "held_us", "stale_drops")
         wire = number(row["frame"])
         check(wire in sent, "Client frame missing from sender capture")
         t = number(row["elapsed_us"], 64)
@@ -114,6 +118,8 @@ def read_client(path, sent, totals, stop):
                     video_bytes=sum(d["bytes"] for d in decode.values()),
                     idr=sum(d["idr"] for d in decode.values()), oversized=statuses[1], decoder_errors=statuses[2])
     check(all(totals[k] == v for k, v in observed.items()), "Client summary and detail disagree")
+    check(sum(p.get("stale_drops", 0) for p in present.values()) <= totals["dropped"],
+          "Stale drops exceed recorded display drops")
     return decode, present
 
 
@@ -134,6 +140,9 @@ def describe(rows):
         "pending_frames": percentiles(d["pending"] for d in inputs),
         "decode_call_us": percentiles(d["decode_us"] for d in inputs if d["status"] in (0, 4)),
         "gx2_wait_us": percentiles(p["gx2_wait_us"] for p in renders),
+        "texture_hold_us": percentiles(p["held_us"] for p in renders if "held_us" in p),
+        "stale_drops_at_render": (sum(p["stale_drops"] for p in renders)
+                                  if renders and "stale_drops" in renders[0] else None),
         "draw_us": percentiles(p["draw_us"] for p in renders),
         "submission_log_to_render_log_us": percentiles(
             r["present"]["elapsed_us"] - r["decode"]["elapsed_us"] for r in rows if r["present"]),

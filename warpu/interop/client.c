@@ -50,7 +50,8 @@ int main(void) {
     uint64_t now = metrics_us();
     metrics_decode(&du, 4001, now - 1800, i == 1 ? 4 : 0);
     if (i > 1) {
-      metrics_present(i == 33 ? 31 : i - 1, now - 700, now - 500, 0, 0);
+      if (i == 33) metrics_drop(1);
+      metrics_present(i == 33 ? 31 : i - 1, now - 700, now - 500, i * 100, i == 33);
     }
   }
   metrics_stop();

@@ -23,3 +23,5 @@ py -3.13 tools/warpu_lab/paired_frames.py C:\Lab\trace C:\Lab\sd\20261228-105812
 ## Variable pacing
 
 Start with ordinary pacing. For a separate trial, enable the experimental WARPU_ADAPT_PACING=1 on the host. Under sustained client queue pressure the sender can shorten the planned pacing window on eligible 60 fps streams. Each joined row preserves window_us and each group includes a window_us_histogram. The policy label can remain paced while the window changes. Frame size also changes the normal window. Zero means no experimental pacing. A shorter window alone cannot establish that the controller intervened or improved playback. Record the environment flag separately and compare runs with matching scene, host, client, codec, bitrate and FEC.
+
+New per-frame captures append held_us and stale_drops to present rows. Texture hold measures the time from queuing the decoded surface until selecting it after the flip wait. Stale drops count surfaces expired at that selection and are included in total display drops. Do not add them twice. Older captures have an empty hold population and unknown stale count. Neither metric measures physical scanout.

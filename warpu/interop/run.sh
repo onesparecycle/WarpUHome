@@ -27,6 +27,7 @@ from pathlib import Path
 result = json.loads(Path("paired.json").read_text())
 counts = result["all"]
 assert counts["host_frames"] == 64 and counts["submissions"] == 63 and counts["render_returns"] == 62
+assert counts["texture_hold_us"]["p99"] == 6400 and counts["stale_drops_at_render"] == 1
 assert result["frames"][31]["decode"] is None
 assert result["frames"][0]["decode"]["status"] == 4 and result["frames"][0]["present"]
 assert result["frames"][-1]["present"] is None

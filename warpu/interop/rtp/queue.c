@@ -153,6 +153,15 @@ int main(void) {
   }
   assert(cases == 360);
   reset(&q);
+  block(&q, 4, 0, 0, "0123");
+  assert(delivered == DATA && networkWindow.gaps == 3 && !networkWindow.intervals);
+  RtpvCleanupQueue(&q);
+  reset(&q);
+  block(&q, 1, 1, 1, "0123");
+  block(&q, 2, 0, 0, "0123");
+  assert(delivered == DATA && networkWindow.gaps == 1);
+  RtpvCleanupQueue(&q);
+  reset(&q);
   block(&q, 1, 0, 0, "014");
   assert(!delivered && !networkWindow.expected);
   block(&q, 2, 0, 0, "0123");

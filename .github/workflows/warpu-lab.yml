@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  WARPU_DECODER_CLIENT: 43b3d5a6403e557d46187fec8569419da803cc35
+  WARPU_DECODER_CLIENT: e0b6f7ad57223f47411024117e9bb39f8b1eeaec
 jobs:
   decoder-client:
     runs-on: ubuntu-24.04

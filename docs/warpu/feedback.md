@@ -1,6 +1,6 @@
 # Wii U playback feedback v1
 
-Use the [paired console build](https://github.com/onesparecycle/moonlight-wiiu/tree/85f79fabba324c1740f0a789624fae4e95b6ac90) with an installed Home or a Home portable build with sender tracing enabled. The client setting is disabled by default. This is separate from TV mode testing, Live QA, Steam, DSU and the manual IP timing rule. Other Moonlight clients need no changes.
+Use the [paired console build](https://github.com/onesparecycle/moonlight-wiiu/tree/e0b6f7ad57223f47411024117e9bb39f8b1eeaec) with an installed Home or a Home portable build with sender tracing enabled. The client setting is disabled by default. This is separate from TV mode testing, Live QA, Steam, DSU and the manual IP timing rule. Other Moonlight clients need no changes.
 
 ## Observe a game
 

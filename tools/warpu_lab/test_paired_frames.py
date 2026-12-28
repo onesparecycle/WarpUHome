@@ -66,10 +66,32 @@ class PairedTests(unittest.TestCase):
     def test_pinned_client_schema(self):
         source = Path(os.environ["WARPU_TOOLS"]).resolve().parent / "src/wiiu/metrics.c"
         text = source.read_text(encoding="utf-8")
-        for table, header in (("summary", pair.SUMMARY), ("events", pair.EVENTS), ("frames", pair.FRAMES)):
+        for table, header in (("summary", pair.SUMMARY), ("events", pair.EVENTS), ("frames", pair.DELIVERY)):
             match = re.search(r'open_log\(base, "' + table + r'",\s*((?:"[^"]+"\s*)+)\);', text)
             self.assertIsNotNone(match)
             self.assertEqual(ast.literal_eval("(" + match[1] + ")"), header + "\n")
+
+    def test_delivery(self):
+        self.summary["dropped"] = 1
+        self.save()
+        self.assertIsNone(pair.analyze(self.root, self.client)["all"]["stale_drops_at_render"])
+        for row in self.detail:
+            row.extend([3000, int(row[0] == 19600)] if row[1] == "present" else ["", ""])
+        def write():
+            with self.client.open("w", newline="") as stream:
+                csv.writer(stream).writerows([pair.DELIVERY.split(",")] + self.detail)
+        write()
+        result = pair.analyze(self.root, self.client)["all"]
+        self.assertEqual(result["texture_hold_us"]["p99"], 3000)
+        self.assertEqual(result["stale_drops_at_render"], 1)
+        self.detail[2][-1] = 2
+        write()
+        with self.assertRaisesRegex(ValueError, "Stale drops"):
+            pair.analyze(self.root, self.client)
+        self.detail[2][-1] = ""
+        write()
+        with self.assertRaisesRegex(ValueError, "Invalid counter"):
+            pair.analyze(self.root, self.client)
 
     def test_exact_join_and_independent_clocks(self):
         self.save()
