@@ -56,3 +56,22 @@ The overlay covers 640×360, 854×480, 960×540, 1280×720 and 1920×1080 at 30 
 ## Interpretation
 
 Each case warms up 60 frames then measures three repeats of 60. At 60 fps the interval is 16.67 ms. Compare wall throughput and step p99. The phases measure synchronous decode, GX2 work without display, TV output, then TV plus GamePad. Execute, preparation and full step are nested timers. Do not sum them. TV height describes the output buffer. An over-budget step need not cause a visible drop. Verify actual display pacing with an optical test. These clips have no B-frames and do not simulate packet loss, input delay or a real game.
+
+## Decoder 2.0 on RC3.9.9
+
+Open `series.json` and check `csv_version` first. Version 1 from RC3.9.8 measures step time only. Version 2 pairs every returned texture with its original submission. Use one CSV version per comparison. Studio and Home share the frame reader. Home also checks every encoded frame length against the selected WDB files and requires a complete suite.
+
+For each successful case, read the output timing beside the step timing.
+
+| Summary key | Meaning |
+| --- | --- |
+| `first_output_at` | One value per capture. The first texture appeared on submission 1 or 2 during warm-up. |
+| `max_lag_frames` | Largest difference between the current submission ID and the returned texture ID. A lag of one means the previous submission completed. |
+| `worst_output_p99_us` | Largest per-capture P99 from submission start to that frame's texture becoming available. Includes any intervening draw, wait and application work. |
+| `worst_step_p99_us` | Largest P99 for one loop step. A short step can coexist with a long wait for its own texture. |
+| `output_over_budget` | Number of returned textures across the captures that took longer than the clip's frame interval. |
+| `pending_tail` | Sum of submitted frames still pending when each capture ended. These have no measured completion time. |
+
+For a one-frame delay, 180 measured submissions have IDs 61 through 240. Their returned textures have IDs 60 through 239. The first return belongs to the last warm-up submission. The last submission remains pending. WarpU records this explicitly and leaves its completion time unknown. The report rejects inconsistent identities, timing or pending markers. A failed case has no aggregate output statistics.
+
+For example, at 60 fps a 10 ms step can return a texture submitted 19 ms ago. This crosses the 16.67 ms interval while the step itself fits. Check `runs[].cases[].output_us` and `lag_frames` before tuning the network. The benchmark cannot isolate silicon latency from scheduling time or measure when light reaches the camera.

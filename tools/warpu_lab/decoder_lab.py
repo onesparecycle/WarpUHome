@@ -4,7 +4,6 @@
 import argparse
 import csv
 import hashlib
-import itertools
 import json
 import os
 from pathlib import Path
@@ -108,62 +107,30 @@ def pack(source, dest):
 
 
 def analyze(path, entries):
-    """Check client ordering and frame lengths before aggregating timings."""
-    from decoder_report import HEADER, stats
+    """Use Studio's reader for frame identities, then bind each row to the WDB allowlist."""
+    import decoder_report
 
-    check(path.stat().st_size <= 4 * 1024 * 1024, "CSV too large")
+    # RC3.9.8 shipped the same normalized result through a private v1 reader.
+    load = getattr(decoder_report, "load_run", None) or decoder_report._load
+    run, digest, sizes, _ = load(path)
+    check(run["baseline_complete"], "Incomplete series. Run A or X to completion.")
+    tv_heights = {case["tv_height"] for case in run["cases"]}
+    check(len(tv_heights) == 1 and 0 not in tv_heights, "Unknown or changing TV mode")
+    for clip, frames in sizes.items():
+        check(clip in entries and list(frames) == entries[clip]["sizes"],
+              "Unexpected clip bytes for " + clip)
     cases = {}
-    measurements = hashlib.sha256()
-    tv_heights = set()
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream, strict=True)
-        check(next(reader, []) == HEADER, "Use decoder-NNN.csv from the SD card")
-        for key, group in itertools.groupby(reader, lambda r: tuple(r[:2])):
-            check(len(key) == 2 and key not in cases, "Repeated or invalid case")
-            name, mode = key
-            check(name in entries and mode in PHASES and
-                  (mode == "decode" or name.endswith("-c1s1r1")), "Unexpected decoder case")
-            spec = entries[name]
-            series = []
-            status = None
-            wall = None
-            for i, row in enumerate(group):
-                check(len(row) == len(HEADER) and i < 180, "Invalid decoder row")
-                check(all(re.fullmatch(r"[0-9]{1,11}", x) for x in row[2:-1]), "Invalid counter")
-                values = [int(x) for x in row[2:-1]]
-                measurements.update(repr((key, (*values, row[-1]))).encode("utf-8"))
-                check(all(0 <= v <= 10**10 for v in values), "Invalid counter")
-                tv, run, frame, size, execute, prepare, total, elapsed = values
-                tv_heights.add(tv)
-                check(status in (None, "ok"), "Extra rows after failure")
-                status = row[-1]
-                if status != "ok":
-                    check(status in ("decode", "setup", "missing") and i == 0 and
-                          not any((run, size, execute, prepare, total, elapsed)) and frame < 240,
-                          "Unexpected failure marker")
-                    cases[key] = dict(clip=name, mode=mode, status=status, failed_at=frame)
-                    continue
-                check((run, frame) == (1 + i // 60, i % 60) and size == spec["sizes"][frame],
-                      "Unexpected frame sequence or clip bytes for " + name)
-                check(execute <= prepare <= total and total and wall in (None, elapsed),
-                      "Inconsistent frame timings")
-                series.append((execute, prepare, total))
-                wall = elapsed
-            if status == "ok":
-                check(len(series) == 180, "Incomplete measurements for " + name)
-                execute, prepare, total = zip(*series)
-                check(wall >= sum(total), "Inconsistent elapsed time")
-                fps = spec["fps"]
-                cases[key] = dict(clip=name, mode=mode, status="ok", target_fps=fps,
-                                  wall_fps=180e6 / wall, service_fps=180e6 / sum(total),
-                                  execute_us=stats(execute), prepare_us=stats(prepare),
-                                  total_us=stats(total), over_budget=sum(t * fps > 1e6 for t in total))
-    check(len(tv_heights) == 1, "Empty CSV or TV mode changed")
+    for case in run["cases"]:
+        item = case.copy()
+        item["target_fps"] = item.pop("target")
+        if "wall_us" in item:  # Keep full precision in the Home JSON, even if Studio rounds.
+            item.update(wall_fps=180e6 / item["wall_us"], service_fps=180e6 / item["service_us"])
+        cases[(item["clip"], item["mode"])] = item
     for extended in (False, True):
         order = [(name, mode) for mode in PHASES for name in entries
                  if name.endswith("-c1s1r1") or (extended and mode == "decode")]
         if list(cases) == order:
-            return dict(source=sha(path), measurements=measurements.hexdigest(),
+            return dict(source=sha(path), measurements=digest, schema_version=run.get("schema_version", 1),
                         extended=extended, tv_height=tv_heights.pop(),
                         cases=list(cases.values()))
     raise ValueError("Incomplete or reordered series. Run A or X to completion.")
@@ -174,9 +141,11 @@ def report(root, files):
     entries = catalog(root)
     check(len(files) in (1, 3), "Use one preliminary run or three independent runs")
     runs = [analyze(path, entries) for path in files]
+    check(len({r["schema_version"] for r in runs}) == 1, "Do not mix legacy and Decoder 2.0 CSVs")
     check(len({r["measurements"] for r in runs}) == len(runs), "Repeated CSV")
     check(len({(r["extended"], r["tv_height"]) for r in runs}) == 1,
           "Do not mix test suites or TV modes")
+    version = runs[0]["schema_version"]
     summary = []
     for group in zip(*(run["cases"] for run in runs)):
         item = dict(clip=group[0]["clip"], mode=group[0]["mode"],
@@ -186,9 +155,17 @@ def report(root, files):
                         min_wall_fps=min(c["wall_fps"] for c in group),
                         worst_step_p99_us=max(c["total_us"]["p99"] for c in group),
                         over_budget=sum(c["over_budget"] for c in group))
+            if version == 2:
+                item.update(first_output_at=[c["first_output_at"] for c in group],
+                            max_lag_frames=max(c["lag_frames"] for c in group),
+                            pending_tail=sum(c["pending_tail"] for c in group),
+                            worst_output_p99_us=max(c["output_us"]["p99"] for c in group),
+                            output_over_budget=sum(c["output_over_budget"] for c in group))
         summary.append(item)
-    return dict(preliminary=len(runs) == 1, allowlist_sha256=sha(root / INCLUDE),
-                interpretation="Local step timings only. No display FPS, network or input latency measured.",
+    scope = ("Local step and matched decoder output timings. Pending frames have no measured completion."
+             if version == 2 else "Legacy step timings only. Decoder output lag is unknown.")
+    return dict(preliminary=len(runs) == 1, csv_version=version, allowlist_sha256=sha(root / INCLUDE),
+                interpretation=scope + " No display FPS, network or input latency measured.",
                 runs=runs, summary=summary)
 
 
@@ -248,6 +225,8 @@ def verify_generated(overlay):
 
 def mock_suite(project, scratch):
     """Run the pinned client's real test loop with a toy clock and host callbacks."""
+    import decoder_report
+
     scratch.mkdir()
     shutil.copytree(project / SAMPLES, scratch / "decoder")
     subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Werror", "-I", project / "src/wiiu",
@@ -271,7 +250,17 @@ def mock_suite(project, scratch):
               c["worst_step_p99_us"] == (10003 if c["mode"] == "decode" else 18003)
               for c in repeated["summary"]) and
           (scratch / "decoder-005.csv").read_bytes() == b"keep", "Repeated suite failed")
-    print("C mock passed X, 44 injected failures and Y (3 × 52). No console timings collected.")
+    if hasattr(decoder_report, "HEADER_V2"):
+        check(good["csv_version"] == repeated["csv_version"] == failure["csv_version"] == 2,
+              "Decoder CSV version differs from the client reader")
+        check(all(c["first_output_at"] == [1] and c["max_lag_frames"] == c["pending_tail"] == 0
+                  for c in good["summary"]), "Incorrect immediate output attribution")
+        check(all(c["first_output_at"] == [2] * 3 and c["max_lag_frames"] == 1 and
+                  c["pending_tail"] == 3 and c["worst_output_p99_us"] > c["worst_step_p99_us"]
+                  for c in repeated["summary"]), "Incorrect delayed output attribution")
+    print(f"C mock passed X, 44 injected failures and Y (3 × 52), CSV v{good['csv_version']}. "
+          "No console timings collected.")
+    return good["csv_version"]
 
 
 def build_client(destination):
@@ -300,7 +289,7 @@ def build_client(destination):
             check(path.resolve().is_relative_to(project), "Unexpected archive member")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        mock_suite(project, base / "mock")
+        csv_version = mock_suite(project, base / "mock")
         subprocess.run(["docker", "run", "--rm", "--network=none", "--user",
                         f"{os.getuid()}:{os.getgid()}", "-v", f"{project}:/project", "-w",
                         "/project", BUILDER, "make", "-j4", "dist", "dist-hbl"], check=True)
@@ -314,7 +303,8 @@ def build_client(destination):
                           ffmpeg=subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines(),
                           table_sha256=sha(project / INCLUDE), same_job_generation_match=True,
                           regenerated_media_matches_client=catalog(overlay) == catalog(project),
-                          cases={"A": 44, "X": 52, "Y": [52, 52, 52]}, hardware_tested=False)
+                          decoder_csv_version=csv_version, cases={"A": 44, "X": 52, "Y": [52, 52, 52]},
+                          hardware_tested=False)
         sums = []
         for mode, stage, binary in (("Aroma", "dist", wuhb), ("HBL", "dist-hbl", rpx)):
             payload = sd.payload(project / stage, mode)
@@ -369,7 +359,10 @@ def main():
             json.dump(results, out, indent=2, allow_nan=False)
         for row in results["summary"]:
             print(row["clip"], row["mode"], row["statuses"],
-                  "minimum wall fps", row.get("min_wall_fps", "unknown"))
+                  "minimum wall fps", row.get("min_wall_fps", "unknown"),
+                  "output p99 us", row.get("worst_output_p99_us", "unknown"),
+                  "max lag frames", row.get("max_lag_frames", "unknown"),
+                  "pending tails", row.get("pending_tail", "unknown"))
 
 
 sys.path.insert(0, str(CLIENT / "tools"))
