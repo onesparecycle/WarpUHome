@@ -28,10 +28,12 @@ int main() {
   f.trial = observer.trial = 1162278899;
   other.trial = 7;
   f.adaptive = true;
+  std::string playback;
   for (int i = 1; i <= 16; i++) {
     std::string buf(56, '\0');
     assert(std::cin.read(buf.data(), 56));
     const auto now = warpu::feedback_t::clock::time_point {std::chrono::seconds(100 + i)};
+    if (i == 1) playback = buf;
     assert(!other.accept(buf, now));
     assert(f.accept(buf, now) && observer.accept(buf, now));
     assert(!f.accept(buf, now));
@@ -71,6 +73,36 @@ int main() {
     assert(f.decision(now,20,false).fec==20);
     assert(f.decision(now,14,true).fec==14);
     assert(f.decision(now+std::chrono::milliseconds(1500),20,true).fec==20);
+    if (i == 68) {
+      using namespace std::chrono_literals;
+      warpu::feedback_t delayed;
+      delayed.trial = f.trial;
+      for (int j = 1; j <= 12; ++j) {
+        packet[8] = static_cast<char>(j);
+        assert(delayed.accept_network(packet, now + j * 1s));
+      }
+      assert(delayed.decision(now + 13499ms, 20, true).fec == 15);
+      packet[8] = 13;
+      assert(delayed.accept_network(packet, now + 13500ms));
+      assert(delayed.decision(now + 13500ms, 20, true).fec == 20);
+      for (int offset : {20, 24, 28}) {
+        for (bool network_first : {false, true}) {
+          warpu::feedback_t paired;
+          paired.trial = f.trial;
+          paired.adaptive = true;
+          auto fault = packet;
+          fault[8] = 4;
+          fault[offset] = 1;
+          for (int j = 1; j <= 6; ++j) {
+            playback[8] = static_cast<char>(j);
+            if (j == 4 && network_first) assert(paired.accept_network(fault, now + j * 1s));
+            assert(paired.accept(playback, now + j * 1s));
+            if (j == 4 && !network_first) assert(paired.accept_network(fault, now + j * 1s));
+            assert(paired.shortened(now + j * 1s) == (j == 3));
+          }
+        }
+      }
+    }
     if (i==4) sample=d;
     driver.update<request_t>(7,d.percent,[&](auto &request) {
       auto &rc=request.reInitEncodeParams.encodeConfig->rcParams;

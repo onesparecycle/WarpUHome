@@ -43,7 +43,7 @@ namespace warpu {
       last_ = r;
       received_ = now;
       // Loss is instrumentation overflow. A dirty report must never drive an experiment.
-      if (gap || r[9] || r[7] || r[8] || r[10] < 40 || r[3] < 45 || r[4] == 0 || r[4] >= 12000 || r[11] > 5000 || r[13] > 1500 || !adaptive) {
+      if (gap || r[2] <= unsafe_window_ || r[9] || r[7] || r[8] || r[10] < 40 || r[3] < 45 || r[4] == 0 || r[4] >= 12000 || r[11] > 5000 || r[13] > 1500 || !adaptive) {
         pressure_ = stable_ = 0;
         until_ = 0;
       } else {
@@ -100,6 +100,9 @@ namespace warpu {
       if (r[2] != network_[2] + 1 || elapsed >= std::chrono::seconds {2}) {
         bad_ = good_ = clean_fec_ = 0;
       }
+      if (elapsed >= std::chrono::milliseconds {1500}) {
+        clean_fec_ = 0;
+      }
       if (elapsed >= std::chrono::seconds {3}) {
         rate_ = 100;
       }
@@ -107,6 +110,13 @@ namespace warpu {
       network_time_ = now;
       // IDR demand alone can also indicate a decoder reset. Count it for diagnostics only.
       const bool pressure = r[5] || r[6] || (r[3] >= 100 && 100 * r[4] >= 3 * r[3]);
+      // Either report may arrive first. Cancel immediately and reject a late
+      // playback report from the same compromised window.
+      if (pressure || r[7]) {
+        unsafe_window_ = r[2];
+        pressure_ = stable_ = 0;
+        until_ = 0;
+      }
       const bool clean = r[3] >= 100 && !r[5] && !r[6] && !r[7] && 100 * r[4] < r[3];
       clean_fec_ = clean && !r[4] && r[9] >= 10 && r[8] <= 5000 && rate_ == 100 ? (clean_fec_ < 12 ? clean_fec_ + 1 : 12) : 0;
       bad_ = pressure ? bad_ + 1 : 0;
@@ -164,6 +174,7 @@ namespace warpu {
     network_t network_ {};  ///< Latest validated network window.
     clock::time_point network_time_ {};  ///< Time of last transport report.
     unsigned rate_ {100};  ///< Requested percentage of the initial rate.
+    std::uint32_t unsafe_window_ {};  ///< Last network window with pressure or IDR demand.
     unsigned clean_fec_ {};  ///< Consecutive clean transport windows at full rate.
     unsigned bad_ {}, good_ {};  ///< Runs of high loss and clean windows.
 

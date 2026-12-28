@@ -449,26 +449,29 @@ internal sealed class Home : Form {
             (format>=0 && format<codecs.Length?codecs[format]:"Video")+"  ·  "+stream["kbps"]+" kbps";
     }
     static string Playback(Map s,bool compact) {
-        if(!s.ContainsKey("feedback_window") || Convert.ToInt64(s["feedback_window"])==0) return "";
-        if(!s.ContainsKey("telemetry_lost") || Convert.ToInt64(s["telemetry_lost"])!=0)
-            return compact?"  ·  Incomplete Wii U data":"\r\nWii U measurement incomplete. Some samples were lost.";
-        if(!s.ContainsKey("client_fps")) return "";
-        string fps="Wii U   "+s["client_fps"]+" FPS";
         string[] transport={"network_window","data_shards","fec_repaired","fec_residual","frame_gaps","idr_requests","frame_jitter_us","jitter_samples"};
-        if(transport.All(s.ContainsKey) && Convert.ToInt64(s["network_window"])==Convert.ToInt64(s["feedback_window"])) {
-            if(compact && (Convert.ToInt64(s["fec_residual"])>0 || Convert.ToInt64(s["frame_gaps"])>0)) fps+="  ·  Packet loss";
-            if(!compact) fps+="\r\nFEC repaired "+s["fec_repaired"]+" / "+s["data_shards"]+" data shards    ·    Missing "+s["fec_residual"]+
+        string network="";
+        if(transport.All(s.ContainsKey) && Convert.ToInt64(s["network_window"])>0) {
+            if(compact) {
+                if(Convert.ToInt64(s["fec_residual"])>0 || Convert.ToInt64(s["frame_gaps"])>0) network="  ·  Packet loss";
+            } else network="\r\nNetwork #"+s["network_window"]+"    ·    FEC repaired "+s["fec_repaired"]+" / "+s["data_shards"]+"    ·    Missing "+s["fec_residual"]+
                 "\r\nFrame gaps "+s["frame_gaps"]+"    ·    IDR requests "+s["idr_requests"]+"    ·    Jitter "+
                 (Convert.ToInt64(s["jitter_samples"])>0 ? (Convert.ToDouble(s["frame_jitter_us"])/1000).ToString("0.0")+" ms" : "unavailable");
         }
-        if(compact) return "  ·  "+fps;
+        if(!s.ContainsKey("feedback_window") || Convert.ToInt64(s["feedback_window"])==0) return network;
+        if(!s.ContainsKey("telemetry_lost") || Convert.ToInt64(s["telemetry_lost"])!=0)
+            return (compact?"  ·  Incomplete Wii U data":"\r\nWii U measurement incomplete. Some samples were lost.")+network;
+        if(!s.ContainsKey("client_fps")) return network;
+        string fps="Wii U   "+s["client_fps"]+" FPS";
+        if(compact) return "  ·  "+fps+network;
+        fps+="    ·    Playback #"+s["feedback_window"]+network;
         string[] fields={"decoded","decode_p95_us","queue_us","audio_peak_ms","assembly_us","draw_us","sample_ms","client_drops","decoder_errors"};
         if(!fields.All(s.ContainsKey)) return "\r\n"+fps+"   ·   Detailed measurements unavailable";
         string decode=Convert.ToInt64(s["decoded"])==0?"unavailable":(Convert.ToDouble(s["decode_p95_us"])/1000).ToString("0.0")+" ms";
         return "\r\n\r\n"+fps+"   ·   "+s["sample_ms"]+" ms sample"+
             "\r\nDecode p95   "+decode+"    ·    Queue   "+(Convert.ToDouble(s["queue_us"])/1000).ToString("0.0")+" ms"+
             "\r\nAssembly   "+(Convert.ToDouble(s["assembly_us"])/1000).ToString("0.0")+" ms    ·    Draw   "+(Convert.ToDouble(s["draw_us"])/1000).ToString("0.0")+" ms"+
-            "\r\nAudio queue peak   "+s["audio_peak_ms"]+" ms    ·    Drops   "+s["client_drops"]+"    ·    Decode errors   "+s["decoder_errors"];
+            "\r\nAudio queue peak   "+s["audio_peak_ms"]+" ms    ·    Drops   "+s["client_drops"]+"    ·    Decode failures / resyncs   "+s["decoder_errors"];
     }
     void ShowActivity(Map state) {
         var streams=Items(state,"streams").Cast<Map>().ToArray();
@@ -1136,7 +1139,10 @@ internal sealed class Home : Form {
         foreach(string key in new[]{"network_window","data_shards","fec_repaired","fec_residual","frame_gaps","idr_requests","frame_jitter_us","jitter_samples"}) sample[key]=1;
         if(!Playback(sample,true).Contains("Packet loss") || !Playback(sample,false).Contains("FEC repaired")) return 75;
         sample["network_window"]=2;
-        if(Playback(sample,true).Contains("Packet loss")) return 76;
+        if(!Playback(sample,false).Contains("Network #2") || !Playback(sample,false).Contains("Playback #1")) return 76;
+        sample["feedback_window"]=0;
+        if(!Playback(sample,true).Contains("Packet loss") || Playback(sample,false).Contains("FPS")) return 81;
+        sample["feedback_window"]=1;
         sample["telemetry_lost"]=1;
         if(Playback(sample,true).Contains("FPS")) return 73;
         Profiles.SelfTest();
