@@ -1,5 +1,7 @@
 # RC3 integration and acceptance
 
+See the [P1 paired pilot](p1-pilot.md) for the later 3.9.8-based build and five experiments. The results below describe the earlier baseline.
+
 [Scope ledger](rc3.md) · [Home setup](native.md) · [Client and host contract](tv.md) · [Auto Lab](auto-lab.md)
 
 **Pilot only.** Pin the PC and the console together. The release manifest continues to point to RC2. The tests below use generated identities, scripted inputs and local media. They cannot certify playback on a real Wii U or MacBook.
