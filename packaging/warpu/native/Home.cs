@@ -53,6 +53,8 @@ internal sealed class Home : Form {
     readonly Label[] rows = new Label[6];
     readonly Button[] fixes = new Button[6];
     Process host;
+    internal string DisplayStream { get; private set; }
+    internal bool HostAlive { get { return host!=null && !host.HasExited; } }
     string[] ids = new string[0];
     bool busy, stopping, started, repairing;
     bool[] ok;
@@ -311,6 +313,7 @@ internal sealed class Home : Form {
         });
         menu.Items.Add("Maintenance and updates",null,delegate { Maintenance.Show(this,ConfigRoot); });
         menu.Items.Add("Session and displays",null,delegate { SessionHealth.Show(this); });
+        menu.Items.Add("Virtual display lab",null,delegate { Headless.Show(this); });
         menu.Items.Add("Device profiles",null,delegate { Profiles.Show(this,ConfigRoot); }).Enabled=started;
         bool perDevice=File.Exists(Path.Combine(ConfigRoot,"warpu-profiles-v1.txt"));
         menu.Items.Add(perDevice?"Manual IP disabled by device profiles":"Manual IP timing (advanced)",null,async delegate { await Tune(); }).Enabled=!perDevice && started && !busy && !repairing;
@@ -453,6 +456,7 @@ internal sealed class Home : Form {
     void ShowActivity(Map state) {
         var streams=Items(state,"streams").Cast<Map>().ToArray();
         streaming=streams.Length>0;
+        DisplayStream=streams.Length==1 ? streams[0]["id"]+"/"+streams[0]["width"]+"/"+streams[0]["height"]+"/"+streams[0]["fps"] : null;
         var active=streams.OrderByDescending(x=>Convert.ToInt64(x["frames"])).FirstOrDefault();
         if(active!=null) {
             if(!streamVisible && started && page==Page.Doctor && !repairing && ok!=null) ShowPair();
@@ -976,7 +980,7 @@ internal sealed class Home : Form {
         CloseFindPC();
         bool uncertain=host!=null && !host.HasExited;
         bool crashed=host!=null && (host.HasExited || e is EndOfStreamException) && !stopping;
-        pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false;
+        pin.Clear(); ids=new string[0]; pending.Items.Clear(); lastVideo=""; streaming=false; DisplayStream=null;
         live.Visible=hint.Visible=false;
         if(crashed && RetryAllowed(DateTime.UtcNow)) {
             waitingRetry=true;
@@ -1108,6 +1112,7 @@ internal sealed class Home : Form {
         if(Playback(sample,true).Contains("FPS")) return 73;
         Profiles.SelfTest();
         SessionHealth.SelfTest();
+        Headless.SelfTest();
         Recovery.SelfTest();
         GameLists.SelfTest();
         PlayTest.SelfTest();
@@ -1172,6 +1177,7 @@ internal sealed class Home : Form {
 
     [STAThread]
     static int Main(string[] args) {
+        if(args.Length==1 && args[0]=="--display-watchdog") return Headless.Watch();
         try {
             if(args.Length==1 && args[0]=="--firewall") return ConfigureFirewall(false);
             if(args.Length==1 && args[0]=="--remove-firewall") return ConfigureFirewall(true);
