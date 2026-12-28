@@ -24,11 +24,17 @@ int main(void) {
     assert(fwrite(buf, 1, 56, stdout) == 56);
   }
   HomeNetwork transport = {0};
-  for (unsigned i=1;i<=56;i++) {
+  uint32_t last_network=0;
+  for (unsigned i=1;i<=69;i++) {
     unsigned char net[40];
     home_network_block(&transport, 500, i<=8 ? 480 : 500, i>2);
-    home_network_frame(&transport,i,i*1500,i*17);
-    home_network_pack(&transport,trial,i,net);
+    for (unsigned k=0;k<60;k++) {
+      const unsigned frame=60*(i-1)+k;
+      home_network_frame(&transport,frame,frame*1500,frame*17);
+    }
+    if (i==69) transport.idr++;
+    assert(home_network_take(&transport,trial,i,&last_network,net));
+    assert(!home_network_take(&transport,trial,i,&last_network,net));
     assert(fwrite(net,1,40,stdout)==40);
   }
   atomic_store(&fake_us, 5000000000ULL);

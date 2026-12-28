@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +38,9 @@ namespace warpu {
     std::int64_t return_us {-1};  ///< Most recent completed software send.
     std::uint32_t wire_frame {};  ///< Video frame number carried on the wire.
     std::uint32_t trial_id {};  ///< Optional one-use launch label.
+    std::array<std::uint32_t, 10> transport {};  ///< Most recent network report when this frame was planned.
+    unsigned recommended_rate {100};  ///< Requested percentage, independent of driver acceptance.
+    int fec_percent {};  ///< Planned parity percentage before rounding.
     bool complete {};  ///< Reached the end of sender processing without an exception.
 
     /// @brief Classify the policy at frame planning time.
@@ -151,6 +155,20 @@ namespace warpu {
         for (std::size_t i = 0; i < frame_count_; ++i) {
           const auto &f = frames_[i];
           out << f.index << ',' << f.stream << ',' << f.start_us << ',' << f.encoded_bytes << ',' << f.idr << ',' << f.blocks << ',' << f.data_packets << ',' << f.packets << ',' << f.udp_bytes << ',' << f.preset << ',' << f.window_us << ',' << f.policy() << ',' << f.queued << ',' << f.skipped << ',' << f.batches << ',' << f.fallback_batches << ',' << f.first_us << ',' << f.last_us << ',' << f.return_us << ',' << f.complete << ',' << f.wire_frame << ',' << f.trial_id << '\n';
+        }
+        out.close();
+        out.open(path / "transport.csv");
+        out << "frame,stream,trial_id,window,expected,repaired,residual,gaps,idr_requests,jitter_us,intervals,rate_percent,fec_percent\n";
+        for (std::size_t i = 0; i < frame_count_; ++i) {
+          const auto &f = frames_[i];
+          if (!f.trial_id) {
+            continue;
+          }
+          out << f.index << ',' << f.stream << ',' << f.trial_id;
+          for (std::size_t j = 2; j < f.transport.size(); ++j) {
+            out << ',' << f.transport[j];
+          }
+          out << ',' << f.recommended_rate << ',' << f.fec_percent << '\n';
         }
         out.close();
         out.open(path / "batches.csv");

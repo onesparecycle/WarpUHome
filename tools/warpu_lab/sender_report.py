@@ -18,6 +18,8 @@ FRAMES = ("frame,stream,start_us,encoded_bytes,idr,fec_blocks,data_packets,packe
 JOIN_FRAMES = FRAMES + ",wire_frame,trial_id"
 BATCHES = ("frame,count,stock_due_us,pacing_due_us,call_us,return_us,skipped,"
            "fallback,failed_individual")
+TRANSPORT = ("frame,stream,trial_id,window,expected,repaired,residual,gaps,"
+             "idr_requests,jitter_us,intervals,rate_percent,fec_percent")
 PERIOD = 100_000
 
 
@@ -40,6 +42,8 @@ def rows(path, header, limit):
             for key, raw in row.items():
                 if key == "policy":
                     continue
+                if header == TRANSPORT:
+                    check(raw.isdecimal(), "Invalid transport field " + key)
                 value = int(raw)
                 minimum = -1 if key.endswith("_due_us") else 0
                 check(minimum <= value < 2**63, "Out-of-range " + key)
@@ -217,6 +221,88 @@ def replay(groups, *, mbps, queue, budget, blocked=0, burst=0, loss=0.0, seed=1,
     }
 
 
+def transport_report(path, groups, first_frame):
+    """Validate all rows, counting each fresh receiver report once at first observation."""
+    table = rows(path, TRANSPORT, 8192)
+    last = None
+    expired = False
+    windows = []
+    stale = carried = 0
+    rates, fec = [], []
+    counters = ("expected", "repaired", "residual", "gaps", "idr_requests", "jitter_us", "intervals")
+    for frame, _ in groups:
+        if not frame.get("trial_id"):
+            continue
+        row = next(table, None)
+        check(row is not None and all(row[k] == frame[k] for k in ("frame", "stream", "trial_id")),
+              "Missing or mismatched transport frame")
+        window = row["window"]
+        rate = row["rate_percent"]
+        check(window < 2**32 and row["expected"] <= 200000 and
+              row["repaired"] + row["residual"] <= row["expected"] and
+              max(row["gaps"], row["idr_requests"], row["intervals"]) <= 1000 and
+              row["jitter_us"] <= 1000000 and (row["intervals"] or not row["jitter_us"]) and
+              60 <= rate <= 100 and rate % 5 == 0 and row["fec_percent"] <= 100,
+              "Invalid transport counters or plan")
+        selected = row["frame"] >= first_frame
+        if selected:
+            fec.append(row["fec_percent"])
+        if not window:
+            check(not any(row[k] for k in counters) and rate == 100, "Invalid stale transport row")
+            stale += int(selected)
+            expired = True
+            continue
+        if last and window == last["window"]:
+            check(not expired and all(row[k] == last[k] for k in (*counters, "rate_percent")),
+                  "Inconsistent repeated transport window")
+        else:
+            check(not last or window > last["window"], "Out-of-order transport window")
+            last = row
+            expired = False
+            if selected:
+                windows.append(row)
+        if selected:
+            rates.append(rate)
+            carried += int(last["frame"] < first_frame)
+    check(next(table, None) is None, "Extra transport rows")
+    if not fec:
+        return None
+
+    def bounds(values):
+        return [min(values), max(values)] if values else None
+
+    def total(field):
+        return sum(row[field] for row in windows)
+
+    expected = total("expected")
+    repaired = total("repaired")
+    residual = total("residual")
+    intervals = total("intervals")
+    return {
+        "trial_id": groups[0][0]["trial_id"],
+        "frames": len(fec),
+        "stale_or_missing_frames": stale,
+        "warmup_window_frames": carried,
+        "unique_windows": len(windows),
+        "unobserved_windows_between_samples": sum(
+            b["window"] - a["window"] - 1 for a, b in zip(windows, windows[1:])),
+        "sampled_data_packets": expected,
+        "repaired_packets": repaired,
+        "residual_packets": residual,
+        "loss_before_repair_percent": 100 * (repaired + residual) / expected if expected else None,
+        "loss_after_repair_percent": 100 * residual / expected if expected else None,
+        "gaps": total("gaps"),
+        "idr_requests": total("idr_requests"),
+        "intervals": intervals,
+        "mean_jitter_us": (sum(row["jitter_us"] * row["intervals"] for row in windows) / intervals
+                           if intervals else None),
+        "recommended_rate_percent_range": bounds(rates),
+        "planned_fec_percent_range": bounds(fec),
+        "limits": ("Sampled Wii U block outcomes only. Missing windows and gaps are not packet counts. "
+                   "Recommended rates and planned FEC do not establish applied encoder or wire rates."),
+    }
+
+
 def analyze(root, warmup_us=0, link=None):
     """Keep empirical measurements and optional scenarios in separate sections."""
     check(warmup_us >= 0, "Negative warm-up")
@@ -239,6 +325,12 @@ def analyze(root, warmup_us=0, link=None):
         ),
         "limits": "Software calls only. No wire times, display outcomes or causal comparison.",
     }
+    transport = root / "transport.csv"
+    if transport.exists():
+        observed = transport_report(transport, groups, sample[0][0]["frame"])
+        report["table_sha256"][transport.name] = hashlib.sha256(transport.read_bytes()).hexdigest()
+        if observed:
+            report["receiver_transport"] = observed
     if link:
         if report["measured_sender"]["all"]["failed_individual_sends"]:
             report["replay_unavailable"] = "At least one failed individual send. No per-packet failure positions."

@@ -73,6 +73,7 @@ TEST(WarpUSenderTrace, Export) {
     std::getline(input, line);
     return line;
   };
+  EXPECT_EQ(row("transport.csv"), "1,1,515,0,0,0,0,0,0,0,0,100,0");
   EXPECT_EQ(row("frames.csv"), "1,1,0,0,0,1,0,0,0,1,1000,paced,0,1,2,1,30,50,60,0,732,515");
   EXPECT_EQ(row("batches.csv"), "1,2,20,25,30,40,0,1,1");
   EXPECT_EQ(row("summary.csv"), "1,1,1,1");

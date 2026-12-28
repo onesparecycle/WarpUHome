@@ -37,3 +37,13 @@ A 100 ms periodic disturbance can synchronize with 60 fps. Repeat across offsets
 ## Paired Wii U captures
 
 New traces append wire_frame and trial_id. Legacy sender reports remain readable. For a trace with a negotiated nonzero trial ID and matching per-frame Wii U logs, use [Match frames with Wii U](paired-frames.md).
+
+## Wii U transport feedback
+
+Keep the optional `transport.csv` beside the three original tables. The analyzer checks every row against the frame, stream and trial IDs before applying warm-up exclusions. A negotiated trial needs one row per frame when this file is present. Older traces without the file retain their original format. A header alone is valid for an unnegotiated trace.
+
+`receiver_transport` counts each fresh feedback window once, at its first observed sender frame. A window first seen during warm-up contributes no counters afterward. `warmup_window_frames` counts frames carrying one of those earlier snapshots. The client's measurement interval can start before its first sender observation. Missing or expired feedback has window zero and contributes no loss estimates. Sequence gaps count skipped window IDs between observations. The separate `gaps` counter comes from the client and includes missing frames or incomplete block sequences.
+
+- Pre-repair loss uses repaired plus residual data packets divided by expected data packets across sampled blocks. Post-repair loss uses residual packets over the same denominator. Completely unseen frames have unknown packet counts. Neither percentage extrapolates across missing reports. A missing denominator produces JSON null.
+- Jitter is the interval-weighted mean of reported frame arrival variation relative to RTP timing. An absence of usable intervals produces null. IDR requests can also follow decoder resets.
+- Both ranges are [minimum, maximum] over selected frames. The rate recommendation uses only fresh feedback and describes a percentage of the initial bitrate. Stale rows carry the 100% fallback. Planned FEC includes stale frames and can vary within a window. Verify applied bitrate and actual parity generation independently.

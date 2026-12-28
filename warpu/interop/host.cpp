@@ -41,7 +41,17 @@ int main() {
     assert(r[2] == unsigned(i) && r[3] == 59 && r[4] == 11777 && r[6] == 41 && r[9] == unsigned(i == 13) && r[10] == 59 && r[11] == 3200 && r[12] == 2000 && r[13] == 1010);
     assert(f.snapshot(now + std::chrono::seconds(3))[2] == 0);
   }
-  for (unsigned i=1;i<=56;i++) {
+  struct rate_t {
+    unsigned averageBitRate=6000000, vbvBufferSize=100000, vbvInitialDelay=0, strictGOPTarget=1, lowDelayKeyFrameScale=1;
+  };
+  struct config_t { rate_t rcParams; };
+  struct init_t { config_t *encodeConfig=nullptr; };
+  struct request_t { unsigned version; init_t reInitEncodeParams; };
+  warpu::bitrate_t<init_t,config_t> driver;
+  driver.shape_fps=60;
+  unsigned calls=0;
+  warpu::feedback_t::decision_t sample;
+  for (unsigned i=1;i<=69;i++) {
     std::string packet(40,0);
     assert(std::cin.read(packet.data(),40));
     const auto now=warpu::feedback_t::clock::time_point{std::chrono::seconds(100+i)};
@@ -54,11 +64,25 @@ int main() {
     assert(!f.accept_network(packet,now));
     const auto n=f.network(now);
     assert(n[3]==500 && n[4]==(i>2 && i<=8 ? 20u : 0u) && n[5]==(i<=2 ? 20u : 0u));
-    assert(n[8]==(i>1 ? 333u : 0u));
-    assert(f.bitrate_percent(now)==(i<=8 ? 100-10*(i/2) : 60+5*((i-8)/6)));
+    assert(n[8]==333 && n[9]==(i==1 ? 59u : 60u));
+    const auto d=f.decision(now,20,true);
+    assert(d.counters==n && d.percent==f.bitrate_percent(now));
+    assert(d.fec==(i==68 ? 15 : 20));
+    assert(f.decision(now,20,false).fec==20);
+    assert(f.decision(now,14,true).fec==14);
+    assert(f.decision(now+std::chrono::milliseconds(1500),20,true).fec==20);
+    if (i==4) sample=d;
+    driver.update<request_t>(7,d.percent,[&](auto &request) {
+      auto &rc=request.reInitEncodeParams.encodeConfig->rcParams;
+      assert(request.version==7 && rc.averageBitRate==60000*d.percent && rc.vbvBufferSize==1000*d.percent);
+      ++calls;
+      return true;
+    });
+    assert(f.bitrate_percent(now)==(i<=8 ? 100-10*(i/2) : i>56 ? 100u : 60+5*((i-8)/6)));
     assert(f.bitrate_percent(now+std::chrono::seconds(3))==100);
     assert(f.network(now+std::chrono::seconds(3))[2]==0);
   }
+  assert(calls==12 && driver.applied==100);
   assert(std::cin.peek() == std::char_traits<char>::eof());
   warpu::sender_trace_t trace {"1", 64, 64};
   for (unsigned i = 1; i <= 64; i++) {
@@ -67,6 +91,9 @@ int main() {
     row->wire_frame = i;
     row->trial_id = f.trial;
     row->stream = 1;
+    row->transport=sample.counters;
+    row->recommended_rate=sample.percent;
+    row->fec_percent=sample.fec;
     row->idr = i == 1;
     row->blocks = 1;
     row->encoded_bytes = 8100 + i;

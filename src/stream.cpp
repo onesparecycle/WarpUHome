@@ -531,6 +531,7 @@ namespace stream {
 
       std::size_t trace_ordinal = 0;  ///< Ephemeral sender-local ordinal used only when tracing.
       int profile_pacing = warpu_profiles::legacy;  ///< Policy resolved for the authenticated launch.
+      bool adaptive_fec {};  ///< LAN-only parity experiment, fixed before capture.
       int pacing_preset = 0;  ///< Validated once before publishing the first video packet.
       std::uint64_t paced_frames = 0;  ///< Number of frames scheduled by the LAN policy.
       int lowseq;  ///< Next base sequence number for video RTP packets.
@@ -1785,6 +1786,14 @@ namespace stream {
       }
 
       auto fecPercentage = config::stream.fec_percentage;
+      if (session->video.adaptive_fec || (frame && session->playback.trial)) {
+        const auto d = session->playback.decision(std::chrono::steady_clock::now(), fecPercentage, session->video.adaptive_fec && !packet->is_idr());
+        fecPercentage = d.fec;
+        if (frame) {
+          frame->transport = d.counters;
+          frame->recommended_rate = d.percent;
+        }
+      }
       const auto encoded_bytes = payload.size();
 
       // Insert space for packet headers
@@ -1797,7 +1806,8 @@ namespace stream {
       // There are 2 bits for FEC block count for a maximum of 4 FEC blocks
       constexpr auto MAX_FEC_BLOCKS = 4;
 
-      auto max_data_shards_per_fec_block = fec::max_data_shards(fecPercentage);
+      // Keep stock segmentation and its oversized-frame fallback even while saving parity.
+      auto max_data_shards_per_fec_block = fec::max_data_shards(config::stream.fec_percentage);
 
       // Compute the number of FEC blocks needed for this frame using the block size and max shards
       auto max_data_per_fec_block = max_data_shards_per_fec_block * blocksize;
@@ -1878,6 +1888,7 @@ namespace stream {
           frame->encoded_bytes = encoded_bytes;
           frame->idr = packet->is_idr();
           frame->blocks = fec_blocks_needed;
+          frame->fec_percent = fecPercentage;
           frame->preset = preset;
           frame->window_us = pacing.window_us;
           frame->queued = queued;
@@ -2453,6 +2464,7 @@ namespace stream {
       if (enabled("WARPU_ADAPT_BITRATE")) {
         capture_mode.warpu_playback = &session->playback;
       }
+      session->video.adaptive_fec = enabled("WARPU_ADAPT_FEC");
       capture_mode.warpu_shape_nvenc = enabled("WARPU_SHAPE_NVENC");
       capture_mode.warpu_shape_qsv = enabled("WARPU_SHAPE_QSV");
       capture_mode.warpu_shape_amf = enabled("WARPU_SHAPE_AMF");

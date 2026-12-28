@@ -98,7 +98,7 @@ namespace warpu {
         return false;
       }
       if (r[2] != network_[2] + 1 || elapsed >= std::chrono::seconds {2}) {
-        bad_ = good_ = 0;
+        bad_ = good_ = clean_fec_ = 0;
       }
       if (elapsed >= std::chrono::seconds {3}) {
         rate_ = 100;
@@ -108,6 +108,7 @@ namespace warpu {
       // IDR demand alone can also indicate a decoder reset. Count it for diagnostics only.
       const bool pressure = r[5] || r[6] || (r[3] >= 100 && 100 * r[4] >= 3 * r[3]);
       const bool clean = r[3] >= 100 && !r[5] && !r[6] && !r[7] && 100 * r[4] < r[3];
+      clean_fec_ = clean && !r[4] && r[9] >= 10 && r[8] <= 5000 && rate_ == 100 ? (clean_fec_ < 12 ? clean_fec_ + 1 : 12) : 0;
       bad_ = pressure ? bad_ + 1 : 0;
       good_ = clean ? good_ + 1 : 0;
       if (bad_ >= 2) {
@@ -118,6 +119,29 @@ namespace warpu {
         good_ = 0;
       }
       return true;
+    }
+
+    /// @brief Snapshot the observation and its associated recommendations atomically.
+    struct decision_t {
+      network_t counters {};  ///< Window and measurements.
+      unsigned percent {100};  ///< Rate recommendation relative to initial bitrate.
+      int fec {};  ///< Parity target before packet rounding and client minimums.
+    };
+
+    /**
+     * @brief Conserve parity on a stable link without exceeding the configured budget.
+     * @param now Sender time.
+     * @param configured Normal parity percentage.
+     * @param economy Whether a non-key frame is eligible for the experiment.
+     * @return Measurements and requested budgets from one feedback window.
+     */
+    decision_t decision(clock::time_point now, int configured, bool economy) const {
+      std::scoped_lock lock {mutex_};
+      if (!network_[2] || now - network_time_ >= std::chrono::seconds {3}) {
+        return {{}, 100, configured};
+      }
+      const bool reduce = economy && configured >= 15 && clean_fec_ >= 12 && now - network_time_ < std::chrono::milliseconds {1500};
+      return {network_, rate_, configured - (reduce ? 5 : 0)};
     }
 
     /// @brief Read current block measurements, clearing stale observations.
@@ -140,6 +164,7 @@ namespace warpu {
     network_t network_ {};  ///< Latest validated network window.
     clock::time_point network_time_ {};  ///< Time of last transport report.
     unsigned rate_ {100};  ///< Requested percentage of the initial rate.
+    unsigned clean_fec_ {};  ///< Consecutive clean transport windows at full rate.
     unsigned bad_ {}, good_ {};  ///< Runs of high loss and clean windows.
 
     mutable std::mutex mutex_;  ///< Protect the report and hysteresis state.

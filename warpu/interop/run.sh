@@ -13,6 +13,13 @@ cc -std=gnu11 -O1 -pthread -I. -I"$client/tests/telemetry" -I"$client/src/wiiu" 
   '-DLOG_DIR="logs"' "$home/warpu/interop/client.c" -o client
 g++ -std=c++23 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$home/src" "$home/warpu/interop/host.cpp" -o host
 ./client | ./host
+PYTHONPATH="$home/tools/warpu_lab" python3 - <<'PY'
+from pathlib import Path
+from sender_report import analyze
+net = analyze(Path("sender"))["receiver_transport"]
+assert net["unique_windows"] == 1 and net["sampled_data_packets"] == 500
+assert net["loss_before_repair_percent"] == 4 and net["loss_after_repair_percent"] == 0
+PY
 python3 "$home/tools/warpu_lab/paired_frames.py" sender logs/*-frames.csv --out paired.json >summary.txt
 python3 - <<'PY'
 import json
@@ -23,5 +30,10 @@ assert counts["host_frames"] == 64 and counts["submissions"] == 63 and counts["r
 assert result["frames"][31]["decode"] is None
 assert result["frames"][0]["decode"]["status"] == 4 and result["frames"][0]["present"]
 assert result["frames"][-1]["present"] is None
+import csv
+with open("sender/transport.csv") as f:
+    rows=list(csv.DictReader(f))
+assert len(rows)==64 and all((r["window"], r["repaired"], r["rate_percent"], r["fec_percent"]) == ("4","20","80","20") for r in rows)
+print("Matched 69 network windows and 12 mock NVENC changes, including FEC restoration")
 print("Matched 16 playback windows, 64 sends, 63 submissions, 62 render returns")
 PY
