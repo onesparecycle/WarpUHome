@@ -13,4 +13,4 @@ On Wii U press Plus on Home. With Resolution selected press ZL for GamePad only 
 
 The client deliberately sends sops=0, which disables automatic resolution matching inside Sunshine. Do not flip it globally. Reserve ownership across pending RTSP negotiations as well as running streams. Validate the paired device, host consent, actual topology, cap and ANNOUNCE viewport. Check encryption and policy before any write. Read back the applied mode. Cancel deferred retries on failure. Restore only the owning session on timeout, rejected resume, disconnect with a running game, lock, hotplug and process exit. Exercise recovery after a crash. Treat virtual displays, HDR and remapping separately.
 
-Future joint work includes per-session GamePad versus TV hints, decoder queue and presentation timestamps, and loss reports for opt-in adaptation. Keep upstream Moonlight and unselected clients as controls.
+[Playback feedback](feedback.md) carries decoder and render measurements. Future work includes explicit GamePad versus TV hints, physical presentation timestamps and network loss reports. Keep upstream Moonlight and unselected clients as controls.

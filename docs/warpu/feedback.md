@@ -1,0 +1,47 @@
+# Wii U playback feedback v1
+
+Use the [paired console build](https://github.com/onesparecycle/moonlight-wiiu/tree/85f79fabba324c1740f0a789624fae4e95b6ac90) with an installed Home or a Home portable build with sender tracing enabled. The client setting is disabled by default. This is separate from TV mode testing, Live QA, Steam, DSU and the manual IP timing rule. Other Moonlight clients need no changes.
+
+## Observe a game
+
+1. Pair the PC and refresh server information. On Wii U choose **Plus → X (Feature Lab) → Display color → Home feedback**. Enable compact overlay or logging. Use **Per frame** logging for paired analysis. Apply before launch or resume. No extra port or firewall rule is needed.
+2. Start a game. The Windows status panel keeps the target FPS and shows the latest Wii U render rate when available. Choose **Stream details** for decode p95, mean assembly, decoder input queue, draw duration, peak audio queue, display drops and decoder errors. These are client-reported software measurements. A render return does not certify HDMI or GamePad scanout.
+3. Stop the session and turn the option off to return to standard behavior. Confirm the next launch has no client measurements. Test ordinary iPhone and MacBook Moonlight in parallel and confirm their status never inherits a Wii U result.
+4. To record matching frames, enable [sender tracing](telemetry.md) before starting Home and follow [paired import](../../tools/warpu_lab/paired-frames.md). Use one client per trace. Retain the six original CSV files privately. Logs contain timing and activity information. The temporary ID allows correlation across both machines.
+
+## Experiment with timing
+
+First obtain a baseline with Home feedback on and the Wii U device timing profile selected. Leave WARPU_ADAPT_PACING absent. In a separate trial quit the host fully and start from PowerShell with the same profile and video settings.
+
+```powershell
+$before = $env:WARPU_ADAPT_PACING
+try {
+    $env:WARPU_ADAPT_PACING = '1'
+    Start-Process "$env:ProgramFiles\WarpU Home\WarpUHome.exe"
+} finally {
+    $env:WARPU_ADAPT_PACING = $before
+}
+```
+
+Only selected Wii U LAN pacing on supported H.264 modes at 60 fps can shorten the send window. A queued sender or multiple FEC blocks keeps the existing fallback. Three consecutive eligible reports with a mean decoder input queue ≥4 ms halve the window. Six consecutive windows at ≤1.5 ms restore it. Inspect the window_us histogram per frame class. A shorter window can increase bursts. This is a hypothesis to test with identical scenes, camera evidence and repeated trials. Do not enable by default without a measured benefit.
+
+Missing sequence numbers, a gap over two seconds, telemetry overflow, display drops, decoder errors, fewer than 40 decoded samples, render rate under 45, absent or ≥12 ms decode p95, mean assembly above 5 ms, or a sample longer than 1.5 s reset the experiment. After three seconds without an accepted report the shorter schedule expires and the UI stops presenting old values. An invalid or duplicate packet cannot extend this deadline. Restart without the variable to disable. Bitrate, FEC, display mode and encoder parameters remain fixed.
+
+## Wire contract
+
+The HTTPS serverinfo capability WarpUFeedback=1 is used by a paired client only. An opted-in client with active metrics asks for warpuFeedback=1 on launch or resume. The successful HTTPS reply includes WarpUTrialID, an independently generated positive 31-bit correlation number for this launch. It confers no permissions. The client records home_trial_id and clears prior state before the next request. Unrecognized or missing fields leave reporting disabled.
+
+An encrypted control stream carries message 0x55a1 as an unsequenced best-effort ENet message, at most once per new nonempty statistics window. No delivery acknowledgement is required. The server requires control protocol 13 and exact agreement with this session's trial number. A 56-byte payload contains 14 unsigned little-endian 32-bit words in order.
+
+| Word | Meaning |
+|---|---|
+| 0–2 | Version 1, trial number, increasing window sequence |
+| 3 | Render returns per second, rounded |
+| 4–5 | Successful decoder call p95 and mean decoder input queue, µs |
+| 6 | Peak audio queue, ms |
+| 7–9 | Display drops, decoder errors, lost telemetry records |
+| 10 | Successful decode samples |
+| 11–12 | Mean assembly and draw durations, µs |
+| 13 | Window length, ms |
+
+Telemetry overflow measures local instrumentation loss. Do not use it as packet loss. Keep the two machines' clocks separate. To reproduce the [interoperability test](../../warpu/interop/run.sh), run `bash warpu/interop/run.sh /path/to/moonlight-wiiu` on Linux against the pinned revision. The test compiles both implementations and uses simulated platform calls and synthetic times. It excludes actual transport and hardware.

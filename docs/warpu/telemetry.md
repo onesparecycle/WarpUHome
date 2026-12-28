@@ -34,6 +34,8 @@ sizes that may reveal activity patterns. They omit packet contents, client
 names, addresses, certificates, pairing IDs and PINs. The directory name is
 based on the host's system clock, so rename it before sharing if appropriate.
 
+For [paired frame analysis](../../tools/warpu_lab/paired-frames.md), use **Home feedback** and **Per frame** on Wii U. New frames.csv rows append wire_frame (the unsigned video frame index) and trial_id (zero when no extension was negotiated). This temporary number links the matching client and sender logs.
+
 ## Tables
 
 All timestamps inside the CSV files are monotonic microseconds relative to

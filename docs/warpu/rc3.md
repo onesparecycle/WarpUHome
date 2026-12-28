@@ -1,6 +1,6 @@
 # WarpU Home 1.0 RC3 · Living Room
 
-[Implementation, build evidence and hardware procedure](rc3-evidence.md) · [Joint client and host protocol](tv.md)
+[Implementation, build evidence and hardware procedure](rc3-evidence.md) · [Joint client and host protocol](tv.md) · [Client feedback and adaptive pacing](feedback.md)
 
 Windows 11 x64 first. The PC runs games. Both Wii U and Intel MacBook 12 are gamepad clients. Retain the stock Moonlight path for iPhone, Apple TV and Android. The installed UI must work without a browser account. GPL host, separate MIT components only where independent.
 
